@@ -379,16 +379,24 @@ where
 }
 
 fn default_write_fmt<W: Write + ?Sized>(this: &mut W, args: fmt::Arguments<'_>) -> Result<()> {
+    default_write_fmt_inner(&mut |buf| this.write_all(buf), args)
+}
+
+#[inline(never)]
+fn default_write_fmt_inner(
+    write_all: &mut dyn FnMut(&[u8]) -> Result<()>,
+    args: fmt::Arguments<'_>,
+) -> Result<()> {
     // Create a shim which translates a `Write` to a `fmt::Write` and saves off
     // I/O errors, instead of discarding them.
-    struct Adapter<'a, T: ?Sized + 'a> {
-        inner: &'a mut T,
+    struct Adapter<'a> {
+        write_all: &'a mut dyn FnMut(&[u8]) -> Result<()>,
         error: Result<()>,
     }
 
-    impl<T: Write + ?Sized> fmt::Write for Adapter<'_, T> {
+    impl fmt::Write for Adapter<'_> {
         fn write_str(&mut self, s: &str) -> fmt::Result {
-            match self.inner.write_all(s.as_bytes()) {
+            match (self.write_all)(s.as_bytes()) {
                 Ok(()) => Ok(()),
                 Err(e) => {
                     self.error = Err(e);
@@ -398,7 +406,7 @@ fn default_write_fmt<W: Write + ?Sized>(this: &mut W, args: fmt::Arguments<'_>) 
         }
     }
 
-    let mut output = Adapter { inner: this, error: Ok(()) };
+    let mut output = Adapter { write_all, error: Ok(()) };
     match fmt::write(&mut output, args) {
         Ok(()) => Ok(()),
         Err(..) => {

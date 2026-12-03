@@ -10,17 +10,21 @@ use rustc_ast::{InlineAsmOptions, InlineAsmTemplatePiece};
 use rustc_attr_ir::UnrollAttr;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::packed::Pu128;
+use rustc_hir::def_id::DefId;
 use rustc_lint_defs::builtin::TAIL_CALL_TRACK_CALLER;
-use rustc_middle::mir::interpret::{CTFE_ALLOC_SALT, Scalar};
+use rustc_middle::mir::interpret::{Allocation, CTFE_ALLOC_SALT, Scalar};
+use rustc_middle::mir::visit::Visitor as _;
 use rustc_middle::mir::{self, AssertKind, InlineAsmMacro, SwitchTargets, UnwindTerminateReason};
 use rustc_middle::ty::layout::{HasTyCtxt, LayoutOf, TyAndLayout, ValidityRequirement};
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
-use rustc_middle::ty::{self, Instance, Intrinsic, Ty, TypeVisitableExt};
+use rustc_middle::ty::{self, Instance, Intrinsic, Ty, TyCtxt, TypeVisitableExt};
 use rustc_session::config::OptLevel;
-use rustc_span::{Span, Spanned, bug, span_bug};
+use rustc_span::{Span, Spanned, bug, span_bug, sym};
+use rustc_structures::CrateType;
 use rustc_target::callconv::{
     ArgAbi, ArgAttribute, ArgAttributes, CastTarget, FnAbi, IndirectMode, PassMode,
 };
+use rustc_target::spec::PanicStrategy;
 use tracing::{debug, info};
 
 use super::operand::OperandRef;
@@ -56,6 +60,151 @@ enum CallKind {
 struct TerminatorCodegenHelper<'tcx> {
     bb: mir::BasicBlock,
     terminator: &'tcx mir::Terminator<'tcx>,
+}
+
+/// Returns `Some(panic_impl_def_id)` when compiling an optimized `panic=abort`
+/// executable whose `#[panic_handler]` (`LangItem::PanicImpl`) provably never
+/// reads its `&PanicInfo` parameter (e.g., `panic-halt`, `panic-reset`, or
+/// `loop {}`). In that case, pure `core::panicking` wrappers that only pack
+/// lazy `fmt::Arguments` + `Location` before calling `panic_impl` can call
+/// `panic_impl` directly with a shared dummy `&PanicInfo`, avoiding dead
+/// location metadata and panic formatting code even without LTO.
+fn panic_handler_ignores_info(tcx: TyCtxt<'_>) -> Option<DefId> {
+    if tcx.sess.opts.optimize == OptLevel::No
+        || tcx.sess.panic_strategy() != PanicStrategy::Abort
+    {
+        return None;
+    }
+    let crate_types = tcx.crate_types();
+    if crate_types.is_empty() || !crate_types.iter().all(|ct| *ct == CrateType::Executable) {
+        return None;
+    }
+    let panic_impl = tcx.lang_items().get(LangItem::PanicImpl)?;
+    if !tcx.is_mir_available(panic_impl) {
+        return None;
+    }
+    let body = tcx.optimized_mir(panic_impl);
+    if body.arg_count != 1 {
+        return None;
+    }
+    struct ArgUseChecker {
+        target: mir::Local,
+        used: bool,
+    }
+    impl<'tcx> mir::visit::Visitor<'tcx> for ArgUseChecker {
+        fn visit_local(
+            &mut self,
+            local: mir::Local,
+            _context: mir::visit::PlaceContext,
+            _location: mir::Location,
+        ) {
+            if local == self.target {
+                self.used = true;
+            }
+        }
+    }
+    let mut checker = ArgUseChecker { target: mir::Local::from_usize(1), used: false };
+    for (bb, bb_data) in body.basic_blocks.iter_enumerated() {
+        for (stmt_idx, stmt) in bb_data.statements.iter().enumerate() {
+            match stmt.kind {
+                mir::StatementKind::StorageLive(_)
+                | mir::StatementKind::StorageDead(_)
+                | mir::StatementKind::Nop
+                | mir::StatementKind::FakeRead(_)
+                | mir::StatementKind::PlaceMention(_)
+                | mir::StatementKind::AscribeUserType(..) => continue,
+                _ => {
+                    checker.visit_statement(
+                        stmt,
+                        mir::Location { block: bb, statement_index: stmt_idx },
+                    );
+                    if checker.used {
+                        return None;
+                    }
+                }
+            }
+        }
+        if let Some(ref term) = bb_data.terminator {
+            checker.visit_terminator(
+                term,
+                mir::Location { block: bb, statement_index: bb_data.statements.len() },
+            );
+            if checker.used {
+                return None;
+            }
+        }
+    }
+    Some(panic_impl)
+}
+
+/// Returns `true` if `def_id` is a diverging `core` panic entry point whose only
+/// observable behavior is lazily constructing `fmt::Arguments` + `PanicInfo` and
+/// calling `#[lang = "panic_impl"]` (with no user `Display`/`Debug` calls prior).
+fn is_pure_panic_callee(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
+    if tcx.crate_name(def_id.krate) != sym::core {
+        return false;
+    }
+    if let Some(li) = tcx.lang_items().from_def_id(def_id) {
+        if li == LangItem::PanicImpl {
+            return false;
+        }
+        if matches!(
+            li,
+            LangItem::Panic
+                | LangItem::PanicNounwind
+                | LangItem::PanicFmt
+                | LangItem::PanicDisplay
+                | LangItem::PanicBoundsCheck
+                | LangItem::PanicMisalignedPointerDereference
+                | LangItem::PanicNullPointerDereference
+                | LangItem::PanicNullReferenceConstructed
+                | LangItem::PanicInvalidEnumConstruction
+                | LangItem::PanicCannotUnwind
+                | LangItem::PanicInCleanup
+                | LangItem::PanicAddOverflow
+                | LangItem::PanicSubOverflow
+                | LangItem::PanicMulOverflow
+                | LangItem::PanicDivOverflow
+                | LangItem::PanicRemOverflow
+                | LangItem::PanicNegOverflow
+                | LangItem::PanicShrOverflow
+                | LangItem::PanicShlOverflow
+                | LangItem::PanicDivZero
+                | LangItem::PanicRemZero
+                | LangItem::PanicCoroutineResumed
+                | LangItem::PanicAsyncFnResumed
+                | LangItem::PanicAsyncGenFnResumed
+                | LangItem::PanicGenFnNone
+                | LangItem::PanicCoroutineResumedPanic
+                | LangItem::PanicAsyncFnResumedPanic
+                | LangItem::PanicAsyncGenFnResumedPanic
+                | LangItem::PanicGenFnNonePanic
+                | LangItem::PanicCoroutineResumedDrop
+                | LangItem::PanicAsyncFnResumedDrop
+                | LangItem::PanicAsyncGenFnResumedDrop
+                | LangItem::PanicGenFnNoneDrop
+        ) {
+            return true;
+        }
+    }
+    matches!(
+        tcx.item_name(def_id).as_str(),
+        "panic_fmt"
+            | "panic_nounwind_fmt"
+            | "panic_nounwind_nobacktrace"
+            | "panic_explicit"
+            | "panic_str_2015"
+            | "assert_failed"
+            | "assert_failed_inner"
+            | "unwrap_failed"
+            | "expect_failed"
+            | "slice_index_fail"
+            | "slice_start_index_len_fail"
+            | "slice_end_index_len_fail"
+            | "slice_index_order_fail"
+            | "slice_start_index_overflow_fail"
+            | "slice_end_index_overflow_fail"
+    )
 }
 
 impl<'a, 'tcx> TerminatorCodegenHelper<'tcx> {
@@ -795,6 +944,10 @@ impl<'a, 'tcx, Bx: BuilderMethods<'a, 'tcx>> FunctionCx<'a, 'tcx, Bx> {
         bx.switch_to_block(panic_block);
         self.set_debug_loc(bx, terminator.source_info);
 
+        if panic_handler_ignores_info(bx.tcx()).is_some_and(|p| p != self.instance.def_id()) {
+            return self.codegen_dead_panic_call(helper, bx, span);
+        }
+
         // Get the location information.
         let location = self.get_caller_location(bx, terminator.source_info).immediate();
 
@@ -1213,6 +1366,15 @@ impl<'a, 'tcx, Bx: BuilderMethods<'a, 'tcx>> FunctionCx<'a, 'tcx, Bx> {
         // FIXME(eddyb) avoid computing this if possible, when `instance` is
         // available - right now `sig` is only needed for getting the `abi`
         // and figuring out how many extra args were passed to a C-variadic `fn`.
+        if target.is_none()
+            && let Some(instance) = instance
+            && is_pure_panic_callee(bx.tcx(), instance.def_id())
+            && panic_handler_ignores_info(bx.tcx()).is_some_and(|p| p != self.instance.def_id())
+        {
+            self.set_debug_loc(bx, source_info);
+            return self.codegen_dead_panic_call(helper, bx, fn_span);
+        }
+
         let sig = callee.layout.ty.fn_sig(bx.tcx());
 
         let extra_args = &args[sig.inputs().skip_binder().len()..];
@@ -2185,6 +2347,40 @@ impl<'a, 'tcx, Bx: BuilderMethods<'a, 'tcx>> FunctionCx<'a, 'tcx, Bx> {
             let const_loc = bx.tcx().span_as_caller_location(span);
             OperandRef::from_const(bx, const_loc, bx.tcx().caller_location_ty())
         })
+    }
+
+    fn codegen_dead_panic_call(
+        &mut self,
+        helper: TerminatorCodegenHelper<'tcx>,
+        bx: &mut Bx,
+        span: Span,
+    ) -> MergingSucc {
+        let tcx = bx.tcx();
+        let (fn_abi, llfn, instance) = common::build_langcall(bx, span, LangItem::PanicImpl);
+        let pointee_ty = fn_abi.args[0].layout.ty.builtin_deref(true).unwrap();
+        let pointee_layout = bx.layout_of(pointee_ty);
+        let zeros = vec![0u8; pointee_layout.size.bytes() as usize];
+        let alloc = Allocation::from_bytes(&zeros, pointee_layout.align, ast::Mutability::Not, ());
+        let const_alloc = tcx.mk_const_alloc(alloc);
+        let alloc_id = tcx.reserve_and_set_memory_alloc(const_alloc);
+        let global_mem = tcx.global_alloc(alloc_id).unwrap_memory();
+        let dummy_ptr = bx.static_addr_of(global_mem, None);
+        let merging_succ = helper.do_call(
+            self,
+            bx,
+            fn_abi,
+            llfn,
+            ReturnSlot::Direct,
+            &[dummy_ptr],
+            None,
+            mir::UnwindAction::Unreachable,
+            &[],
+            Some(instance),
+            CallKind::Normal,
+            false,
+        );
+        assert_eq!(merging_succ, MergingSucc::False);
+        MergingSucc::False
     }
 
     fn get_personality_slot(&mut self, bx: &mut Bx) -> PlaceRef<'tcx, Bx::Value> {

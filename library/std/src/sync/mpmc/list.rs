@@ -1,8 +1,7 @@
 //! Unbounded channel implemented as a linked list.
 
-use super::context::Context;
 use super::error::*;
-use super::select::{Operation, Selected, Token};
+use super::select::Token;
 use super::utils::{Backoff, CachePadded};
 use super::waker::SyncWaker;
 use crate::cell::UnsafeCell;
@@ -439,29 +438,7 @@ impl<T> Channel<T> {
             }
 
             // Prepare for blocking until a sender wakes us up.
-            Context::with(|cx| {
-                let oper = Operation::hook(token);
-                self.receivers.register(oper, cx);
-
-                // Has the channel become ready just now?
-                if !self.is_empty() || self.is_disconnected() {
-                    let _ = cx.try_select(Selected::Aborted);
-                }
-
-                // Block the current thread.
-                // SAFETY: the context belongs to the current thread.
-                let sel = unsafe { cx.wait_until(deadline) };
-
-                match sel {
-                    Selected::Waiting => unreachable!(),
-                    Selected::Aborted | Selected::Disconnected => {
-                        self.receivers.unregister(oper).unwrap();
-                        // If the channel was disconnected, we still have to check for remaining
-                        // messages.
-                    }
-                    Selected::Operation(_) => {}
-                }
-            });
+            self.receivers.wait_until(token, deadline, &|| !self.is_empty() || self.is_disconnected());
         }
     }
 

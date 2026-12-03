@@ -246,22 +246,14 @@ impl<'a, 'b: 'a> DebugStruct<'a, 'b> {
     /// ```
     #[stable(feature = "debug_non_exhaustive", since = "1.53.0")]
     pub fn finish_non_exhaustive(&mut self) -> fmt::Result {
-        self.result = self.result.and_then(|_| {
-            if self.has_fields {
-                if self.is_pretty() {
-                    let mut slot = None;
-                    let mut state = Default::default();
-                    let mut writer = PadAdapter::wrap(self.fmt, &mut slot, &mut state);
-                    writer.write_str("..\n")?;
-                    self.fmt.write_str("}")
-                } else {
-                    self.fmt.write_str(", .. }")
-                }
-            } else {
-                self.fmt.write_str(" { .. }")
-            }
-        });
-        self.result
+        finish_non_exhaustive_inner(
+            self.fmt,
+            &mut self.result,
+            self.has_fields,
+            ", .. }",
+            " { .. }",
+            "}",
+        )
     }
 
     /// Finishes output and returns any error encountered.
@@ -459,22 +451,14 @@ impl<'a, 'b: 'a> DebugTuple<'a, 'b> {
     /// ```
     #[stable(feature = "debug_more_non_exhaustive", since = "1.83.0")]
     pub fn finish_non_exhaustive(&mut self) -> fmt::Result {
-        self.result = self.result.and_then(|_| {
-            if self.fields > 0 {
-                if self.is_pretty() {
-                    let mut slot = None;
-                    let mut state = Default::default();
-                    let mut writer = PadAdapter::wrap(self.fmt, &mut slot, &mut state);
-                    writer.write_str("..\n")?;
-                    self.fmt.write_str(")")
-                } else {
-                    self.fmt.write_str(", ..)")
-                }
-            } else {
-                self.fmt.write_str("(..)")
-            }
-        });
-        self.result
+        finish_non_exhaustive_inner(
+            self.fmt,
+            &mut self.result,
+            self.fields > 0,
+            ", ..)",
+            "(..)",
+            ")",
+        )
     }
 
     /// Finishes output and returns any error encountered.
@@ -519,6 +503,33 @@ impl<'a, 'b: 'a> DebugTuple<'a, 'b> {
     }
 }
 
+#[inline(never)]
+fn finish_non_exhaustive_inner(
+    fmt: &mut fmt::Formatter<'_>,
+    result: &mut fmt::Result,
+    has_fields: bool,
+    non_pretty_has_fields: &str,
+    non_pretty_empty: &str,
+    pretty_close: &str,
+) -> fmt::Result {
+    *result = (*result).and_then(|_| {
+        if has_fields {
+            if fmt.alternate() {
+                let mut slot = None;
+                let mut state = Default::default();
+                let mut writer = PadAdapter::wrap(fmt, &mut slot, &mut state);
+                writer.write_str("..\n")?;
+                fmt.write_str(pretty_close)
+            } else {
+                fmt.write_str(non_pretty_has_fields)
+            }
+        } else {
+            fmt.write_str(non_pretty_empty)
+        }
+    });
+    *result
+}
+
 /// A helper used to print list-like items with no special formatting.
 struct DebugInner<'a, 'b: 'a> {
     fmt: &'a mut fmt::Formatter<'b>,
@@ -551,6 +562,16 @@ impl<'a, 'b: 'a> DebugInner<'a, 'b> {
 
     fn entry_with(&mut self, entry_fmt: impl FnOnce(&mut fmt::Formatter<'_>) -> fmt::Result) {
         self.entry(&DebugOnce(Cell::new(Some(entry_fmt))));
+    }
+
+    fn entries<D, I>(&mut self, entries: I)
+    where
+        D: fmt::Debug,
+        I: IntoIterator<Item = D>,
+    {
+        for entry in entries {
+            self.entry(&entry);
+        }
     }
 
     fn is_pretty(&self) -> bool {
@@ -685,14 +706,13 @@ impl<'a, 'b: 'a> DebugSet<'a, 'b> {
     /// );
     /// ```
     #[stable(feature = "debug_builders", since = "1.2.0")]
+    #[inline]
     pub fn entries<D, I>(&mut self, entries: I) -> &mut Self
     where
         D: fmt::Debug,
         I: IntoIterator<Item = D>,
     {
-        for entry in entries {
-            self.entry(&entry);
-        }
+        self.inner.entries(entries);
         self
     }
 
@@ -726,22 +746,14 @@ impl<'a, 'b: 'a> DebugSet<'a, 'b> {
     /// ```
     #[stable(feature = "debug_more_non_exhaustive", since = "1.83.0")]
     pub fn finish_non_exhaustive(&mut self) -> fmt::Result {
-        self.inner.result = self.inner.result.and_then(|_| {
-            if self.inner.has_fields {
-                if self.inner.is_pretty() {
-                    let mut slot = None;
-                    let mut state = Default::default();
-                    let mut writer = PadAdapter::wrap(self.inner.fmt, &mut slot, &mut state);
-                    writer.write_str("..\n")?;
-                    self.inner.fmt.write_str("}")
-                } else {
-                    self.inner.fmt.write_str(", ..}")
-                }
-            } else {
-                self.inner.fmt.write_str("..}")
-            }
-        });
-        self.inner.result
+        finish_non_exhaustive_inner(
+            self.inner.fmt,
+            &mut self.inner.result,
+            self.inner.has_fields,
+            ", ..}",
+            "..}",
+            "}",
+        )
     }
 
     /// Finishes output and returns any error encountered.
@@ -900,14 +912,13 @@ impl<'a, 'b: 'a> DebugList<'a, 'b> {
     /// );
     /// ```
     #[stable(feature = "debug_builders", since = "1.2.0")]
+    #[inline]
     pub fn entries<D, I>(&mut self, entries: I) -> &mut Self
     where
         D: fmt::Debug,
         I: IntoIterator<Item = D>,
     {
-        for entry in entries {
-            self.entry(&entry);
-        }
+        self.inner.entries(entries);
         self
     }
 
@@ -941,21 +952,14 @@ impl<'a, 'b: 'a> DebugList<'a, 'b> {
     /// ```
     #[stable(feature = "debug_more_non_exhaustive", since = "1.83.0")]
     pub fn finish_non_exhaustive(&mut self) -> fmt::Result {
-        self.inner.result.and_then(|_| {
-            if self.inner.has_fields {
-                if self.inner.is_pretty() {
-                    let mut slot = None;
-                    let mut state = Default::default();
-                    let mut writer = PadAdapter::wrap(self.inner.fmt, &mut slot, &mut state);
-                    writer.write_str("..\n")?;
-                    self.inner.fmt.write_str("]")
-                } else {
-                    self.inner.fmt.write_str(", ..]")
-                }
-            } else {
-                self.inner.fmt.write_str("..]")
-            }
-        })
+        finish_non_exhaustive_inner(
+            self.inner.fmt,
+            &mut self.inner.result,
+            self.inner.has_fields,
+            ", ..]",
+            "..]",
+            "]",
+        )
     }
 
     /// Finishes output and returns any error encountered.
@@ -1335,24 +1339,17 @@ impl<'a, 'b: 'a> DebugMap<'a, 'b> {
     /// ```
     #[stable(feature = "debug_more_non_exhaustive", since = "1.83.0")]
     pub fn finish_non_exhaustive(&mut self) -> fmt::Result {
-        self.result = self.result.and_then(|_| {
+        if self.result.is_ok() {
             assert!(!self.has_key, "attempted to finish a map with a partial entry");
-
-            if self.has_fields {
-                if self.is_pretty() {
-                    let mut slot = None;
-                    let mut state = Default::default();
-                    let mut writer = PadAdapter::wrap(self.fmt, &mut slot, &mut state);
-                    writer.write_str("..\n")?;
-                    self.fmt.write_str("}")
-                } else {
-                    self.fmt.write_str(", ..}")
-                }
-            } else {
-                self.fmt.write_str("..}")
-            }
-        });
-        self.result
+        }
+        finish_non_exhaustive_inner(
+            self.fmt,
+            &mut self.result,
+            self.has_fields,
+            ", ..}",
+            "..}",
+            "}",
+        )
     }
 
     /// Finishes output and returns any error encountered.

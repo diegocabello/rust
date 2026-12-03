@@ -1484,19 +1484,14 @@ impl<'a, K, V> BalancingContext<'a, K, V> {
 }
 
 impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
-    /// Performs a merge and lets a closure decide what to return.
-    fn do_merge<
-        F: FnOnce(
-            NodeRef<marker::Mut<'a>, K, V, marker::Internal>,
-            NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
-        ) -> R,
-        R,
-        A: Allocator,
-    >(
+    /// Performs a merge and returns both the shrunk parent node and the merged child node.
+    fn do_merge<A: Allocator>(
         self,
-        result: F,
         alloc: A,
-    ) -> R {
+    ) -> (
+        NodeRef<marker::Mut<'a>, K, V, marker::Internal>,
+        NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal>,
+    ) {
         let Handle { node: mut parent_node, idx: parent_idx, _marker } = self.parent;
         let old_parent_len = parent_node.len();
         let mut left_node = self.left_child;
@@ -1546,7 +1541,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
                 alloc.deallocate(right_node.node.cast(), Layout::new::<LeafNode<K, V>>());
             }
         }
-        result(parent_node, left_node)
+        (parent_node, left_node)
     }
 
     /// Merges the parent's key-value pair and both adjacent child nodes into
@@ -1557,7 +1552,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         self,
         alloc: A,
     ) -> NodeRef<marker::Mut<'a>, K, V, marker::Internal> {
-        self.do_merge(|parent, _child| parent, alloc)
+        self.do_merge(alloc).0
     }
 
     /// Merges the parent's key-value pair and both adjacent child nodes into
@@ -1568,7 +1563,7 @@ impl<'a, K: 'a, V: 'a> BalancingContext<'a, K, V> {
         self,
         alloc: A,
     ) -> NodeRef<marker::Mut<'a>, K, V, marker::LeafOrInternal> {
-        self.do_merge(|_parent, child| child, alloc)
+        self.do_merge(alloc).1
     }
 
     /// Merges the parent's key-value pair and both adjacent child nodes into

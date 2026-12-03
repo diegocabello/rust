@@ -471,7 +471,10 @@ impl<'cx, 'tcx> TypeFolder<TyCtxt<'tcx>> for Canonicalizer<'cx, 'tcx> {
             ty::ConstKind::Bound(ty::BoundVarIndexKind::Canonical, _) => {
                 bug!("canonicalized bound var found during canonicalization");
             }
-            ty::ConstKind::Placeholder(placeholder) => {
+            ty::ConstKind::Placeholder(mut placeholder) => {
+                if !self.canonicalize_mode.preserve_universes() {
+                    placeholder.universe = ty::UniverseIndex::ROOT;
+                }
                 return self
                     .canonicalize_const_var(CanonicalVarKind::PlaceholderConst(placeholder), ct);
             }

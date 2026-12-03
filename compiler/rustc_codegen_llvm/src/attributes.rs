@@ -71,6 +71,9 @@ pub(crate) fn inline_attr<'tcx, 'll>(
     };
 
     match inline {
+        // At `opt-level=z` (`SizeMin`), omit LLVM's `inlinehint` boost (which raises the
+        // inline threshold 5x from 5 to 25 for cross-crate `#[inline]` and closures).
+        InlineAttr::Hint if tcx.sess.opts.optimize == OptLevel::SizeMin => None,
         InlineAttr::Hint => Some(AttributeKind::InlineHint.create_attr(cx.llcx)),
         // LLVM 22 and older may inline a target-featured function into a caller
         // that lacks those features. Keep the function inlineable, but do not force it.
@@ -225,7 +228,7 @@ pub(crate) fn uwtable_attr<'ll>(
     // probably should.
     //
     // Similar logic exists for the per-module uwtable annotation in `context.rs`.
-    let async_unwind = !use_sync_unwind.unwrap_or(false);
+    let async_unwind = !use_sync_unwind.unwrap_or(true);
     llvm::CreateUWTableAttr(llcx, async_unwind)
 }
 
@@ -572,6 +575,12 @@ pub(crate) fn llfn_attrs_from_instance<'ll, 'tcx>(
 
     if codegen_fn_attrs.flags.contains(CodegenFnAttrFlags::COLD) {
         to_add.push(AttributeKind::Cold.create_attr(cx.llcx));
+        if sess.opts.optimize != OptLevel::No
+            && matches!(codegen_fn_attrs.optimize, OptimizeAttr::Default)
+        {
+            to_add.push(AttributeKind::MinSize.create_attr(cx.llcx));
+            to_add.push(AttributeKind::OptimizeForSize.create_attr(cx.llcx));
+        }
     }
     if codegen_fn_attrs.flags.contains(CodegenFnAttrFlags::FFI_PURE) {
         to_add.push(MemoryEffects::ReadOnly.create_attr(cx.llcx));

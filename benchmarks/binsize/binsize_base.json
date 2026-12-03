@@ -1,0 +1,46 @@
+[
+  {
+    "total_bytes": 437168,
+    "stripped_bytes": 343424,
+    "seg_text_bytes": 278528,
+    "sec_text_bytes": 219184,
+    "std_text_bytes": 137800,
+    "name": "helloworld(rel)"
+  },
+  {
+    "total_bytes": 437248,
+    "stripped_bytes": 343424,
+    "seg_text_bytes": 278528,
+    "sec_text_bytes": 219184,
+    "std_text_bytes": 137856,
+    "name": "helloworld(opt-z)"
+  },
+  {
+    "total_bytes": 6413712,
+    "stripped_bytes": 4332888,
+    "seg_text_bytes": 3784704,
+    "sec_text_bytes": 2323760,
+    "std_text_bytes": 777552,
+    "name": "ripgrep-14.1.1(rel)"
+  },
+  {
+    "total_bytes": 7426448,
+    "stripped_bytes": 3722056,
+    "seg_text_bytes": 2916352,
+    "sec_text_bytes": 1564272,
+    "std_text_bytes": 585804,
+    "name": "ripgrep-14.1.1(opt-z)"
+  },
+  {
+    "total_bytes": 1166976,
+    "stripped_bytes": 1167024,
+    "seg_text_bytes": 1064960,
+    "sec_text_bytes": 914884,
+    "std_text_bytes": 0,
+    "name": "eza-0.21.2(rel)"
+  },
+  {
+    "name": "tokio-webpush-simple(rel)",
+    "error": "refix it with an underscore: `_fmt`\n\nwarning: unused variable: `buf`\n   --> native-tls-0.1.5/src/lib.rs:521:24\n    |\n521 |     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {\n    |                        ^^^ help: if this is intentional, prefix it with an underscore: `_buf`\n\nwarning: unused variable: `buf`\n   --> native-tls-0.1.5/src/lib.rs:527:25\n    |\n527 |     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {\n    |                         ^^^ help: if this is intentional, prefix it with an underscore: `_buf`\n\nFor more information about this error, try `rustc --explain E0432`.\nwarning: `native-tls` (lib) generated 23 warnings\nerror: could not compile `native-tls` (lib) due to 3 previous errors; 23 warnings emitted\nwarning: build failed, waiting for other jobs to finish...\n"
+  }
+]

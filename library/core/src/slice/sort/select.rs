@@ -104,7 +104,7 @@ fn partition_at_index_loop<'a, T, F>(
             let pivot = &v[pivot_pos];
 
             if !is_less(p, pivot) {
-                let num_lt = partition(v, pivot_pos, &mut |a, b| !is_less(b, a));
+                let num_lt = partition(v, pivot_pos, true, is_less);
 
                 // Continue sorting elements greater than the pivot. We know that `mid` contains
                 // the pivot. So we can continue after `mid`.
@@ -122,7 +122,7 @@ fn partition_at_index_loop<'a, T, F>(
             }
         }
 
-        let mid = partition(v, pivot_pos, is_less);
+        let mid = partition(v, pivot_pos, false, is_less);
 
         // Split the slice into `left`, `pivot`, and `right`.
         let (left, right) = v.split_at_mut(mid);
@@ -240,7 +240,7 @@ fn median_of_ninthers<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], is_less: &mut F)
 
     median_of_medians(&mut v[lo..lo + frac], is_less, pivot);
 
-    partition(v, lo + pivot, is_less)
+    partition(v, lo + pivot, false, is_less)
 }
 
 /// Moves around the 9 elements at the indices a..i, such that

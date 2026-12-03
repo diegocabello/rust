@@ -307,7 +307,7 @@ impl<S: Sip> super::Hasher for Hasher<S> {
         self.write_u8(0xFF);
     }
 
-    #[inline]
+    #[inline(never)]
     fn finish(&self) -> u64 {
         let mut state = self.state;
 

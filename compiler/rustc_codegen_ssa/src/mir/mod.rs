@@ -231,10 +231,15 @@ pub fn codegen_mir<'a, 'tcx, Bx: BuilderMethods<'a, 'tcx>>(
     let start_llbb = Bx::append_block(cx, llfn, "start");
     let mut start_bx = Bx::build(cx, start_llbb);
 
-    if mir::traversal::mono_reachable(&mir, tcx, instance).any(|(bb, block)| {
-        (block.is_cleanup && !nop_landing_pads.contains(bb))
-            || matches!(block.terminator().unwind(), Some(mir::UnwindAction::Terminate(_)))
-    }) {
+    // On Itanium EH targets, `landing_pad` sets the personality function lazily when an actual
+    // landing pad is emitted, avoiding phantom `personality` attachments on `nounwind` functions
+    // whose MIR cleanup blocks become unreachable once callees are proven `can_unwind = false`.
+    if base::wants_new_eh_instructions(&cx.sess().target)
+        && mir::traversal::mono_reachable(&mir, tcx, instance).any(|(bb, block)| {
+            (block.is_cleanup && !nop_landing_pads.contains(bb))
+                || matches!(block.terminator().unwind(), Some(mir::UnwindAction::Terminate(_)))
+        })
+    {
         start_bx.set_personality_fn(cx.eh_personality());
     }
 

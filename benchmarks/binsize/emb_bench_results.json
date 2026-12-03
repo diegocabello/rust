@@ -1,0 +1,512 @@
+{
+  "esp32c3-sensor|release": {
+    "base_clean": {
+      "flash": 98898,
+      "code": 77874,
+      "rodata": 19508,
+      "data": 1516,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6696,
+        ".data": 1516,
+        ".flash.appdesc": 256,
+        ".rodata": 19252,
+        ".text": 69638
+      },
+      "build_s": 0.4
+    },
+    "patch_clean": {
+      "flash": 95356,
+      "code": 74332,
+      "rodata": 19508,
+      "data": 1516,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6700,
+        ".data": 1516,
+        ".flash.appdesc": 256,
+        ".rodata": 19252,
+        ".text": 66092
+      },
+      "build_s": 0.25
+    },
+    "patch_full": {
+      "flash": 93912,
+      "code": 72760,
+      "rodata": 19636,
+      "data": 1516,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6716,
+        ".data": 1516,
+        ".flash.appdesc": 256,
+        ".rodata": 19380,
+        ".text": 64504
+      },
+      "build_s": 0.19
+    }
+  },
+  "esp32c3-iot|release": {
+    "base_clean": {
+      "flash": 182672,
+      "code": 152024,
+      "rodata": 28964,
+      "data": 1684,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6696,
+        ".data": 1684,
+        ".flash.appdesc": 256,
+        ".rodata": 28708,
+        ".text": 143788
+      },
+      "build_s": 0.4
+    },
+    "patch_clean": {
+      "flash": 177292,
+      "code": 146656,
+      "rodata": 29012,
+      "data": 1624,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6700,
+        ".data": 1624,
+        ".flash.appdesc": 256,
+        ".rodata": 28756,
+        ".text": 138416
+      },
+      "build_s": 0.25
+    },
+    "patch_full": {
+      "flash": 174532,
+      "code": 143784,
+      "rodata": 29124,
+      "data": 1624,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 6716,
+        ".data": 1624,
+        ".flash.appdesc": 256,
+        ".rodata": 28868,
+        ".text": 135528
+      },
+      "build_s": 0.19
+    }
+  },
+  "esp32c3-sensor|opt-s": {
+    "base_clean": {
+      "flash": 81538,
+      "code": 61326,
+      "rodata": 19272,
+      "data": 940,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2440,
+        ".data": 940,
+        ".flash.appdesc": 256,
+        ".rodata": 19016,
+        ".text": 57346
+      },
+      "build_s": 0.18
+    },
+    "patch_clean": {
+      "flash": 79150,
+      "code": 58954,
+      "rodata": 19256,
+      "data": 940,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2476,
+        ".data": 940,
+        ".flash.appdesc": 256,
+        ".rodata": 19000,
+        ".text": 54938
+      },
+      "build_s": 0.19
+    },
+    "patch_full": {
+      "flash": 78560,
+      "code": 58216,
+      "rodata": 19404,
+      "data": 940,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2476,
+        ".data": 940,
+        ".flash.appdesc": 256,
+        ".rodata": 19148,
+        ".text": 54200
+      },
+      "build_s": 0.2
+    }
+  },
+  "esp32c3-iot|opt-s": {
+    "base_clean": {
+      "flash": 160206,
+      "code": 128546,
+      "rodata": 30652,
+      "data": 1008,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2440,
+        ".data": 1008,
+        ".flash.appdesc": 256,
+        ".rodata": 30396,
+        ".text": 124566
+      },
+      "build_s": 0.18
+    },
+    "patch_clean": {
+      "flash": 156080,
+      "code": 124508,
+      "rodata": 30564,
+      "data": 1008,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2476,
+        ".data": 1008,
+        ".flash.appdesc": 256,
+        ".rodata": 30308,
+        ".text": 120492
+      },
+      "build_s": 0.19
+    },
+    "patch_full": {
+      "flash": 154612,
+      "code": 122876,
+      "rodata": 30728,
+      "data": 1008,
+      "sections": {
+        ".trap": 1540,
+        ".rwtext": 2476,
+        ".data": 1008,
+        ".flash.appdesc": 256,
+        ".rodata": 30472,
+        ".text": 118860
+      },
+      "build_s": 0.2
+    }
+  },
+  "esp32c3-sensor|opt-z-lto": {
+    "base_clean": {
+      "flash": 40624,
+      "code": 36780,
+      "rodata": 3272,
+      "data": 572,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 572,
+        ".flash.appdesc": 256,
+        ".rodata": 3016,
+        ".text": 34208
+      },
+      "build_s": 0.2
+    },
+    "patch_clean": {
+      "flash": 40620,
+      "code": 36776,
+      "rodata": 3272,
+      "data": 572,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 572,
+        ".flash.appdesc": 256,
+        ".rodata": 3016,
+        ".text": 34204
+      },
+      "build_s": 0.19
+    },
+    "patch_full": {
+      "flash": 40076,
+      "code": 36232,
+      "rodata": 3272,
+      "data": 572,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 572,
+        ".flash.appdesc": 256,
+        ".rodata": 3016,
+        ".text": 33660
+      },
+      "build_s": 0.19
+    }
+  },
+  "esp32c3-iot|opt-z-lto": {
+    "base_clean": {
+      "flash": 94862,
+      "code": 86482,
+      "rodata": 7788,
+      "data": 592,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 592,
+        ".flash.appdesc": 256,
+        ".rodata": 7532,
+        ".text": 83910
+      },
+      "build_s": 0.2
+    },
+    "patch_clean": {
+      "flash": 94860,
+      "code": 86480,
+      "rodata": 7788,
+      "data": 592,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 592,
+        ".flash.appdesc": 256,
+        ".rodata": 7532,
+        ".text": 83908
+      },
+      "build_s": 0.19
+    },
+    "patch_full": {
+      "flash": 93860,
+      "code": 85448,
+      "rodata": 7820,
+      "data": 592,
+      "sections": {
+        ".trap": 1516,
+        ".rwtext": 1056,
+        ".data": 592,
+        ".flash.appdesc": 256,
+        ".rodata": 7564,
+        ".text": 82876
+      },
+      "build_s": 0.19
+    }
+  },
+  "stm32f4-sensor|release": {
+    "base_clean": {
+      "flash": 46684,
+      "code": 40420,
+      "rodata": 6264,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 40028,
+        ".rodata": 6264
+      },
+      "build_s": 0.12
+    },
+    "patch_clean": {
+      "flash": 46160,
+      "code": 39892,
+      "rodata": 6268,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 39500,
+        ".rodata": 6268
+      },
+      "build_s": 0.18
+    },
+    "patch_full": {
+      "flash": 44784,
+      "code": 38356,
+      "rodata": 6428,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 37964,
+        ".rodata": 6428
+      },
+      "build_s": 0.11
+    }
+  },
+  "stm32f4-iot|release": {
+    "base_clean": {
+      "flash": 130240,
+      "code": 111040,
+      "rodata": 19200,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 110648,
+        ".rodata": 19200
+      },
+      "build_s": 0.12
+    },
+    "patch_clean": {
+      "flash": 128516,
+      "code": 109344,
+      "rodata": 19172,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 108952,
+        ".rodata": 19172
+      },
+      "build_s": 0.18
+    },
+    "patch_full": {
+      "flash": 125304,
+      "code": 105980,
+      "rodata": 19324,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 105588,
+        ".rodata": 19324
+      },
+      "build_s": 0.11
+    }
+  },
+  "stm32f4-sensor|opt-s": {
+    "base_clean": {
+      "flash": 30888,
+      "code": 24364,
+      "rodata": 6524,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 23972,
+        ".rodata": 6524
+      },
+      "build_s": 0.11
+    },
+    "patch_clean": {
+      "flash": 30408,
+      "code": 23860,
+      "rodata": 6548,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 23468,
+        ".rodata": 6548
+      },
+      "build_s": 0.12
+    },
+    "patch_full": {
+      "flash": 29964,
+      "code": 23252,
+      "rodata": 6712,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 22860,
+        ".rodata": 6712
+      },
+      "build_s": 0.13
+    }
+  },
+  "stm32f4-iot|opt-s": {
+    "base_clean": {
+      "flash": 105704,
+      "code": 84336,
+      "rodata": 21368,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 83944,
+        ".rodata": 21368
+      },
+      "build_s": 0.11
+    },
+    "patch_clean": {
+      "flash": 104040,
+      "code": 82640,
+      "rodata": 21400,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 82248,
+        ".rodata": 21400
+      },
+      "build_s": 0.12
+    },
+    "patch_full": {
+      "flash": 102740,
+      "code": 81176,
+      "rodata": 21564,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 80784,
+        ".rodata": 21564
+      },
+      "build_s": 0.13
+    }
+  },
+  "stm32f4-sensor|opt-z-lto": {
+    "base_clean": {
+      "flash": 18500,
+      "code": 16436,
+      "rodata": 2064,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 16044,
+        ".rodata": 2064
+      },
+      "build_s": 0.11
+    },
+    "patch_clean": {
+      "flash": 18500,
+      "code": 16436,
+      "rodata": 2064,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 16044,
+        ".rodata": 2064
+      },
+      "build_s": 0.12
+    },
+    "patch_full": {
+      "flash": 18012,
+      "code": 15948,
+      "rodata": 2064,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 15556,
+        ".rodata": 2064
+      },
+      "build_s": 0.13
+    }
+  },
+  "stm32f4-iot|opt-z-lto": {
+    "base_clean": {
+      "flash": 65696,
+      "code": 59148,
+      "rodata": 6548,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 58756,
+        ".rodata": 6548
+      },
+      "build_s": 0.11
+    },
+    "patch_clean": {
+      "flash": 65700,
+      "code": 59152,
+      "rodata": 6548,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 58760,
+        ".rodata": 6548
+      },
+      "build_s": 0.12
+    },
+    "patch_full": {
+      "flash": 64552,
+      "code": 57972,
+      "rodata": 6580,
+      "data": 0,
+      "sections": {
+        ".vector_table": 392,
+        ".text": 57580,
+        ".rodata": 6580
+      },
+      "build_s": 0.13
+    }
+  }
+}

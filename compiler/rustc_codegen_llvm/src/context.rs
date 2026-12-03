@@ -334,8 +334,8 @@ fn init_module<'ll, 'tcx>(tcx: TyCtxt<'tcx>, llcx: llvm::Context<'ll>, llmod: ll
             llvm::ModuleFlagMergeBehavior::Max,
             "uwtable",
             match sess.opts.unstable_opts.use_sync_unwind {
-                Some(true) => llvm::UWTableKind::Sync as u32,
-                Some(false) | None => llvm::UWTableKind::Async as u32,
+                Some(false) => llvm::UWTableKind::Async as u32,
+                Some(true) | None => llvm::UWTableKind::Sync as u32,
             },
         );
     }

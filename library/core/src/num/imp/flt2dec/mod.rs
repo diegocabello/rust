@@ -355,7 +355,7 @@ fn determine_sign(sign: Sign, decoded: &FullDecoded, negative: bool) -> &'static
 /// There should be at least 4 parts available, due to the worst case like
 /// `[+][0.][0000][2][0000]` with `frac_digits = 10`.
 pub fn to_shortest_str<'a, T, F>(
-    mut format_shortest: F,
+    format_shortest: F,
     v: T,
     sign: Sign,
     frac_digits: usize,
@@ -366,10 +366,25 @@ where
     T: DecodableFloat,
     F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16),
 {
+    let (negative, full_decoded) = decode(v);
+    to_shortest_str_decoded(format_shortest, negative, full_decoded, sign, frac_digits, buf, parts)
+}
+
+pub fn to_shortest_str_decoded<'a, F>(
+    mut format_shortest: F,
+    negative: bool,
+    full_decoded: FullDecoded,
+    sign: Sign,
+    frac_digits: usize,
+    buf: &'a mut [MaybeUninit<u8>],
+    parts: &'a mut [MaybeUninit<Part<'a>>],
+) -> Formatted<'a>
+where
+    F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16),
+{
     assert!(parts.len() >= 4);
     assert!(buf.len() >= MAX_SIG_DIGITS);
 
-    let (negative, full_decoded) = decode(v);
     let sign = determine_sign(sign, &full_decoded, negative);
     match full_decoded {
         FullDecoded::Nan => {
@@ -429,7 +444,7 @@ where
 /// There should be at least 6 parts available, due to the worst case like
 /// `[+][1][.][2345][e][-][6]`.
 pub fn to_shortest_exp_str<'a, T, F>(
-    mut format_shortest: F,
+    format_shortest: F,
     v: T,
     sign: Sign,
     dec_bounds: (i16, i16),
@@ -441,11 +456,36 @@ where
     T: DecodableFloat,
     F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16),
 {
+    let (negative, full_decoded) = decode(v);
+    to_shortest_exp_str_decoded(
+        format_shortest,
+        negative,
+        full_decoded,
+        sign,
+        dec_bounds,
+        upper,
+        buf,
+        parts,
+    )
+}
+
+pub fn to_shortest_exp_str_decoded<'a, F>(
+    mut format_shortest: F,
+    negative: bool,
+    full_decoded: FullDecoded,
+    sign: Sign,
+    dec_bounds: (i16, i16),
+    upper: bool,
+    buf: &'a mut [MaybeUninit<u8>],
+    parts: &'a mut [MaybeUninit<Part<'a>>],
+) -> Formatted<'a>
+where
+    F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>]) -> (&'a [u8], i16),
+{
     assert!(parts.len() >= 6);
     assert!(buf.len() >= MAX_SIG_DIGITS);
     assert!(dec_bounds.0 <= dec_bounds.1);
 
-    let (negative, full_decoded) = decode(v);
     let sign = determine_sign(sign, &full_decoded, negative);
     match full_decoded {
         FullDecoded::Nan => {
@@ -523,7 +563,7 @@ fn estimate_max_buf_len(exp: i16) -> usize {
 /// There should be at least 6 parts available, due to the worst case like
 /// `[+][1][.][2345][e][-][6]`.
 pub fn to_exact_exp_str<'a, T, F>(
-    mut format_exact: F,
+    format_exact: F,
     v: T,
     sign: Sign,
     frac_digits: usize,
@@ -535,9 +575,34 @@ where
     T: DecodableFloat,
     F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>], i16) -> (&'a [u8], i16),
 {
+    let (negative, full_decoded) = decode(v);
+    to_exact_exp_str_decoded(
+        format_exact,
+        negative,
+        full_decoded,
+        sign,
+        frac_digits,
+        upper,
+        buf,
+        parts,
+    )
+}
+
+pub fn to_exact_exp_str_decoded<'a, F>(
+    mut format_exact: F,
+    negative: bool,
+    full_decoded: FullDecoded,
+    sign: Sign,
+    frac_digits: usize,
+    upper: bool,
+    buf: &'a mut [MaybeUninit<u8>],
+    parts: &'a mut [MaybeUninit<Part<'a>>],
+) -> Formatted<'a>
+where
+    F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>], i16) -> (&'a [u8], i16),
+{
     assert!(parts.len() >= 6);
 
-    let (negative, full_decoded) = decode(v);
     let sign = determine_sign(sign, &full_decoded, negative);
     match full_decoded {
         FullDecoded::Nan => {
@@ -601,7 +666,7 @@ where
 /// There should be at least 4 parts available, due to the worst case like
 /// `[+][0.][0000][2][0000]` with `frac_digits = 10`.
 pub fn to_exact_fixed_str<'a, T, F>(
-    mut format_exact: F,
+    format_exact: F,
     v: T,
     sign: Sign,
     frac_digits: usize,
@@ -612,9 +677,24 @@ where
     T: DecodableFloat,
     F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>], i16) -> (&'a [u8], i16),
 {
+    let (negative, full_decoded) = decode(v);
+    to_exact_fixed_str_decoded(format_exact, negative, full_decoded, sign, frac_digits, buf, parts)
+}
+
+pub fn to_exact_fixed_str_decoded<'a, F>(
+    mut format_exact: F,
+    negative: bool,
+    full_decoded: FullDecoded,
+    sign: Sign,
+    frac_digits: usize,
+    buf: &'a mut [MaybeUninit<u8>],
+    parts: &'a mut [MaybeUninit<Part<'a>>],
+) -> Formatted<'a>
+where
+    F: FnMut(&Decoded, &'a mut [MaybeUninit<u8>], i16) -> (&'a [u8], i16),
+{
     assert!(parts.len() >= 4);
 
-    let (negative, full_decoded) = decode(v);
     let sign = determine_sign(sign, &full_decoded, negative);
     match full_decoded {
         FullDecoded::Nan => {

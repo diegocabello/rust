@@ -33,54 +33,52 @@ impl_general_format! { f32 f64 }
 // Don't inline this so callers don't use the stack space this function
 // requires unless they have to.
 #[inline(never)]
-fn float_to_decimal_common_exact<T>(
+fn float_to_decimal_common_exact(
     fmt: &mut Formatter<'_>,
-    num: &T,
+    negative: bool,
+    full_decoded: flt2dec::FullDecoded,
     sign: flt2dec::Sign,
     precision: u16,
-) -> Result
-where
-    T: flt2dec::DecodableFloat,
-{
+) -> Result {
     let mut buf: [MaybeUninit<u8>; 1024] = [MaybeUninit::uninit(); 1024]; // enough for f32 and f64
     let mut parts: [MaybeUninit<numfmt::Part<'_>>; 4] = [MaybeUninit::uninit(); 4];
-    let formatted = flt2dec::to_exact_fixed_str(
+    let formatted = flt2dec::to_exact_fixed_str_decoded(
         flt2dec::strategy::grisu::format_exact,
-        *num,
+        negative,
+        full_decoded,
         sign,
         precision.into(),
         &mut buf,
         &mut parts,
     );
-    // SAFETY: `to_exact_fixed_str` and `format_exact` produce only ASCII characters.
+    // SAFETY: `to_exact_fixed_str_decoded` and `format_exact` produce only ASCII characters.
     unsafe { fmt.pad_formatted_parts(&formatted) }
 }
 
 // Don't inline this so callers that call both this and the above won't wind
 // up using the combined stack space of both functions in some cases.
 #[inline(never)]
-fn float_to_decimal_common_shortest<T>(
+fn float_to_decimal_common_shortest(
     fmt: &mut Formatter<'_>,
-    num: &T,
+    negative: bool,
+    full_decoded: flt2dec::FullDecoded,
     sign: flt2dec::Sign,
     precision: u16,
-) -> Result
-where
-    T: flt2dec::DecodableFloat,
-{
+) -> Result {
     // enough for f32 and f64
     let mut buf: [MaybeUninit<u8>; flt2dec::MAX_SIG_DIGITS] =
         [MaybeUninit::uninit(); flt2dec::MAX_SIG_DIGITS];
     let mut parts: [MaybeUninit<numfmt::Part<'_>>; 4] = [MaybeUninit::uninit(); 4];
-    let formatted = flt2dec::to_shortest_str(
+    let formatted = flt2dec::to_shortest_str_decoded(
         flt2dec::strategy::grisu::format_shortest,
-        *num,
+        negative,
+        full_decoded,
         sign,
         precision.into(),
         &mut buf,
         &mut parts,
     );
-    // SAFETY: `to_shortest_str` and `format_shortest` produce only ASCII characters.
+    // SAFETY: `to_shortest_str_decoded` and `format_shortest` produce only ASCII characters.
     unsafe { fmt.pad_formatted_parts(&formatted) }
 }
 
@@ -93,69 +91,68 @@ where
         false => flt2dec::Sign::Minus,
         true => flt2dec::Sign::MinusPlus,
     };
+    let (negative, full_decoded) = flt2dec::decode(*num);
 
     if let Some(precision) = fmt.options.get_precision() {
-        float_to_decimal_common_exact(fmt, num, sign, precision)
+        float_to_decimal_common_exact(fmt, negative, full_decoded, sign, precision)
     } else {
         let min_precision = 0;
-        float_to_decimal_common_shortest(fmt, num, sign, min_precision)
+        float_to_decimal_common_shortest(fmt, negative, full_decoded, sign, min_precision)
     }
 }
 
 // Don't inline this so callers don't use the stack space this function
 // requires unless they have to.
 #[inline(never)]
-fn float_to_exponential_common_exact<T>(
+fn float_to_exponential_common_exact(
     fmt: &mut Formatter<'_>,
-    num: &T,
+    negative: bool,
+    full_decoded: flt2dec::FullDecoded,
     sign: flt2dec::Sign,
     precision: u16,
     upper: bool,
-) -> Result
-where
-    T: flt2dec::DecodableFloat,
-{
+) -> Result {
     let mut buf: [MaybeUninit<u8>; 1024] = [MaybeUninit::uninit(); 1024]; // enough for f32 and f64
     let mut parts: [MaybeUninit<numfmt::Part<'_>>; 6] = [MaybeUninit::uninit(); 6];
-    let formatted = flt2dec::to_exact_exp_str(
+    let formatted = flt2dec::to_exact_exp_str_decoded(
         flt2dec::strategy::grisu::format_exact,
-        *num,
+        negative,
+        full_decoded,
         sign,
         precision.into(),
         upper,
         &mut buf,
         &mut parts,
     );
-    // SAFETY: `to_exact_exp_str` and `format_exact` produce only ASCII characters.
+    // SAFETY: `to_exact_exp_str_decoded` and `format_exact` produce only ASCII characters.
     unsafe { fmt.pad_formatted_parts(&formatted) }
 }
 
 // Don't inline this so callers that call both this and the above won't wind
 // up using the combined stack space of both functions in some cases.
 #[inline(never)]
-fn float_to_exponential_common_shortest<T>(
+fn float_to_exponential_common_shortest(
     fmt: &mut Formatter<'_>,
-    num: &T,
+    negative: bool,
+    full_decoded: flt2dec::FullDecoded,
     sign: flt2dec::Sign,
     upper: bool,
-) -> Result
-where
-    T: flt2dec::DecodableFloat,
-{
+) -> Result {
     // enough for f32 and f64
     let mut buf: [MaybeUninit<u8>; flt2dec::MAX_SIG_DIGITS] =
         [MaybeUninit::uninit(); flt2dec::MAX_SIG_DIGITS];
     let mut parts: [MaybeUninit<numfmt::Part<'_>>; 6] = [MaybeUninit::uninit(); 6];
-    let formatted = flt2dec::to_shortest_exp_str(
+    let formatted = flt2dec::to_shortest_exp_str_decoded(
         flt2dec::strategy::grisu::format_shortest,
-        *num,
+        negative,
+        full_decoded,
         sign,
         (0, 0),
         upper,
         &mut buf,
         &mut parts,
     );
-    // SAFETY: `to_shortest_exp_str` and `format_shortest` produce only ASCII characters.
+    // SAFETY: `to_shortest_exp_str_decoded` and `format_shortest` produce only ASCII characters.
     unsafe { fmt.pad_formatted_parts(&formatted) }
 }
 
@@ -169,11 +166,12 @@ where
         false => flt2dec::Sign::Minus,
         true => flt2dec::Sign::MinusPlus,
     };
+    let (negative, full_decoded) = flt2dec::decode(*num);
 
     if let Some(precision) = fmt.options.get_precision() {
-        float_to_exponential_common_exact(fmt, num, sign, precision, upper)
+        float_to_exponential_common_exact(fmt, negative, full_decoded, sign, precision, upper)
     } else {
-        float_to_exponential_common_shortest(fmt, num, sign, upper)
+        float_to_exponential_common_shortest(fmt, negative, full_decoded, sign, upper)
     }
 }
 
@@ -186,18 +184,19 @@ where
         false => flt2dec::Sign::Minus,
         true => flt2dec::Sign::MinusPlus,
     };
+    let (negative, full_decoded) = flt2dec::decode(*num);
 
     if let Some(precision) = fmt.options.get_precision() {
         // this behavior of {:.PREC?} predates exponential formatting for {:?}
-        float_to_decimal_common_exact(fmt, num, sign, precision)
+        float_to_decimal_common_exact(fmt, negative, full_decoded, sign, precision)
     } else {
         // since there is no precision, there will be no rounding
         if num.already_rounded_value_should_use_exponential() {
             let upper = false;
-            float_to_exponential_common_shortest(fmt, num, sign, upper)
+            float_to_exponential_common_shortest(fmt, negative, full_decoded, sign, upper)
         } else {
             let min_precision = 1;
-            float_to_decimal_common_shortest(fmt, num, sign, min_precision)
+            float_to_decimal_common_shortest(fmt, negative, full_decoded, sign, min_precision)
         }
     }
 }

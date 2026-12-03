@@ -106,7 +106,7 @@ struct CollectNonRegionInfer<'tcx> {
 
 impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for CollectNonRegionInfer<'tcx> {
     fn visit_ty(&mut self, ty: Ty<'tcx>) {
-        if self.visited.contains(&ty) {
+        if !ty.has_non_region_infer() || self.visited.contains(&ty) {
             return;
         }
 
@@ -119,6 +119,10 @@ impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for CollectNonRegionInfer<'tcx> {
     }
 
     fn visit_const(&mut self, ct: ty::Const<'tcx>) {
+        if !ct.has_non_region_infer() {
+            return;
+        }
+
         match ct.kind() {
             ty::ConstKind::Infer(_) => self.infers.push(ct.into()),
             _ => ct.super_visit_with(self),

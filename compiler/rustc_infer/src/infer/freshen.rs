@@ -132,7 +132,12 @@ impl<'a, 'tcx> TypeFolder<TyCtxt<'tcx>> for TypeFreshener<'a, 'tcx> {
         }
     }
 
+    #[inline]
     fn fold_const(&mut self, ct: ty::Const<'tcx>) -> ty::Const<'tcx> {
+        if !ct.has_infer() && !ct.has_erasable_regions() {
+            return ct;
+        }
+
         match ct.kind() {
             ty::ConstKind::Infer(ty::InferConst::Var(v)) => {
                 let mut inner = self.infcx.inner.borrow_mut();
@@ -152,15 +157,12 @@ impl<'a, 'tcx> TypeFolder<TyCtxt<'tcx>> for TypeFreshener<'a, 'tcx> {
                 bug!("trying to freshen already-freshened const {ct:?}");
             }
 
+            #[cfg(debug_assertions)]
             ty::ConstKind::Bound(..) | ty::ConstKind::Placeholder(_) => {
                 bug!("unexpected const {ct:?}")
             }
 
-            ty::ConstKind::Param(_)
-            | ty::ConstKind::Value(_)
-            | ty::ConstKind::Alias(..)
-            | ty::ConstKind::Expr(..)
-            | ty::ConstKind::Error(_) => ct.super_fold_with(self),
+            _ => ct.super_fold_with(self),
         }
     }
 }

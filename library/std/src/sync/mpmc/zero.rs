@@ -73,6 +73,50 @@ struct Inner {
     is_disconnected: bool,
 }
 
+#[inline(never)]
+fn wait_packet(
+    mutex: &Mutex<Inner>,
+    mut inner: crate::sync::MutexGuard<'_, Inner>,
+    is_send: bool,
+    token: &mut Token,
+    packet: *mut (),
+    ready: &Atomic<bool>,
+    deadline: Option<Instant>,
+) -> Selected {
+    Context::with(|cx| {
+        let oper = Operation::hook(token);
+        if is_send {
+            inner.senders.register_with_packet(oper, packet, cx);
+            inner.receivers.notify();
+        } else {
+            inner.receivers.register_with_packet(oper, packet, cx);
+            inner.senders.notify();
+        }
+        drop(inner);
+
+        // SAFETY: the context belongs to the current thread.
+        let sel = unsafe { cx.wait_until(deadline) };
+        match sel {
+            Selected::Waiting => unreachable!(),
+            Selected::Aborted | Selected::Disconnected => {
+                let mut inner = mutex.lock().unwrap();
+                if is_send {
+                    inner.senders.unregister(oper).unwrap();
+                } else {
+                    inner.receivers.unregister(oper).unwrap();
+                }
+            }
+            Selected::Operation(_) => {
+                let backoff = Backoff::new();
+                while !ready.load(Ordering::Acquire) {
+                    backoff.spin_heavy();
+                }
+            }
+        }
+        sel
+    })
+}
+
 /// Zero-capacity channel.
 pub(crate) struct Channel<T> {
     /// Inner representation of the channel.
@@ -181,37 +225,27 @@ impl<T> Channel<T> {
             return Err(SendTimeoutError::Disconnected(msg));
         }
 
-        Context::with(|cx| {
-            // Prepare for blocking until a receiver wakes us up.
-            let oper = Operation::hook(token);
-            let mut packet = Packet::<T>::message_on_stack(msg);
-            inner.senders.register_with_packet(oper, (&raw mut packet) as *mut (), cx);
-            inner.receivers.notify();
-            drop(inner);
-
-            // Block the current thread.
-            // SAFETY: the context belongs to the current thread.
-            let sel = unsafe { cx.wait_until(deadline) };
-
-            match sel {
-                Selected::Waiting => unreachable!(),
-                Selected::Aborted => {
-                    self.inner.lock().unwrap().senders.unregister(oper).unwrap();
-                    let msg = unsafe { packet.msg.get().replace(None).unwrap() };
-                    Err(SendTimeoutError::Timeout(msg))
-                }
-                Selected::Disconnected => {
-                    self.inner.lock().unwrap().senders.unregister(oper).unwrap();
-                    let msg = unsafe { packet.msg.get().replace(None).unwrap() };
-                    Err(SendTimeoutError::Disconnected(msg))
-                }
-                Selected::Operation(_) => {
-                    // Wait until the message is read, then drop the packet.
-                    packet.wait_ready();
-                    Ok(())
-                }
+        let mut packet = Packet::<T>::message_on_stack(msg);
+        match wait_packet(
+            &self.inner,
+            inner,
+            true,
+            token,
+            (&raw mut packet) as *mut (),
+            &packet.ready,
+            deadline,
+        ) {
+            Selected::Aborted => {
+                let msg = unsafe { packet.msg.get().replace(None).unwrap() };
+                Err(SendTimeoutError::Timeout(msg))
             }
-        })
+            Selected::Disconnected => {
+                let msg = unsafe { packet.msg.get().replace(None).unwrap() };
+                Err(SendTimeoutError::Disconnected(msg))
+            }
+            Selected::Operation(_) => Ok(()),
+            Selected::Waiting => unreachable!(),
+        }
     }
 
     /// Attempts to receive a message without blocking.
@@ -249,35 +283,21 @@ impl<T> Channel<T> {
             return Err(RecvTimeoutError::Disconnected);
         }
 
-        Context::with(|cx| {
-            // Prepare for blocking until a sender wakes us up.
-            let oper = Operation::hook(token);
-            let mut packet = Packet::<T>::empty_on_stack();
-            inner.receivers.register_with_packet(oper, (&raw mut packet) as *mut (), cx);
-            inner.senders.notify();
-            drop(inner);
-
-            // Block the current thread.
-            // SAFETY: the context belongs to the current thread.
-            let sel = unsafe { cx.wait_until(deadline) };
-
-            match sel {
-                Selected::Waiting => unreachable!(),
-                Selected::Aborted => {
-                    self.inner.lock().unwrap().receivers.unregister(oper).unwrap();
-                    Err(RecvTimeoutError::Timeout)
-                }
-                Selected::Disconnected => {
-                    self.inner.lock().unwrap().receivers.unregister(oper).unwrap();
-                    Err(RecvTimeoutError::Disconnected)
-                }
-                Selected::Operation(_) => {
-                    // Wait until the message is provided, then read it.
-                    packet.wait_ready();
-                    unsafe { Ok(packet.msg.get().replace(None).unwrap()) }
-                }
-            }
-        })
+        let mut packet = Packet::<T>::empty_on_stack();
+        match wait_packet(
+            &self.inner,
+            inner,
+            false,
+            token,
+            (&raw mut packet) as *mut (),
+            &packet.ready,
+            deadline,
+        ) {
+            Selected::Aborted => Err(RecvTimeoutError::Timeout),
+            Selected::Disconnected => Err(RecvTimeoutError::Disconnected),
+            Selected::Operation(_) => unsafe { Ok(packet.msg.get().replace(None).unwrap()) },
+            Selected::Waiting => unreachable!(),
+        }
     }
 
     /// Disconnects the channel and wakes up all blocked senders and receivers.

@@ -8,9 +8,8 @@
 //!   - <http://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue>
 //!   - <https://docs.google.com/document/d/1yIAYmbvL3JxOKOjuCyon7JhW4cSv1wy5hC0ApeGMV9s/pub>
 
-use super::context::Context;
 use super::error::*;
-use super::select::{Operation, Selected, Token};
+use super::select::Token;
 use super::utils::{Backoff, CachePadded};
 use super::waker::SyncWaker;
 use crate::cell::UnsafeCell;
@@ -335,28 +334,7 @@ impl<T> Channel<T> {
                 }
             }
 
-            Context::with(|cx| {
-                // Prepare for blocking until a receiver wakes us up.
-                let oper = Operation::hook(token);
-                self.senders.register(oper, cx);
-
-                // Has the channel become ready just now?
-                if !self.is_full() || self.is_disconnected() {
-                    let _ = cx.try_select(Selected::Aborted);
-                }
-
-                // Block the current thread.
-                // SAFETY: the context belongs to the current thread.
-                let sel = unsafe { cx.wait_until(deadline) };
-
-                match sel {
-                    Selected::Waiting => unreachable!(),
-                    Selected::Aborted | Selected::Disconnected => {
-                        self.senders.unregister(oper).unwrap();
-                    }
-                    Selected::Operation(_) => {}
-                }
-            });
+            self.senders.wait_until(token, deadline, &|| !self.is_full() || self.is_disconnected());
         }
     }
 
@@ -387,30 +365,7 @@ impl<T> Channel<T> {
                 }
             }
 
-            Context::with(|cx| {
-                // Prepare for blocking until a sender wakes us up.
-                let oper = Operation::hook(token);
-                self.receivers.register(oper, cx);
-
-                // Has the channel become ready just now?
-                if !self.is_empty() || self.is_disconnected() {
-                    let _ = cx.try_select(Selected::Aborted);
-                }
-
-                // Block the current thread.
-                // SAFETY: the context belongs to the current thread.
-                let sel = unsafe { cx.wait_until(deadline) };
-
-                match sel {
-                    Selected::Waiting => unreachable!(),
-                    Selected::Aborted | Selected::Disconnected => {
-                        self.receivers.unregister(oper).unwrap();
-                        // If the channel was disconnected, we still have to check for remaining
-                        // messages.
-                    }
-                    Selected::Operation(_) => {}
-                }
-            });
+            self.receivers.wait_until(token, deadline, &|| !self.is_empty() || self.is_disconnected());
         }
     }
 

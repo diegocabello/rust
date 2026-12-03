@@ -589,7 +589,7 @@ use crate::{cmp, hint, mem, slice};
 
 /// The `Option` type. See [the module level documentation](self) for more.
 #[doc(search_unbox)]
-#[derive(Copy, Debug, Hash)]
+#[derive(Copy, Hash)]
 #[derive_const(Eq)]
 #[rustc_diagnostic_item = "Option"]
 #[lang = "Option"]
@@ -604,6 +604,20 @@ pub enum Option<T> {
     #[lang = "Some"]
     #[stable(feature = "rust1", since = "1.0.0")]
     Some(#[stable(feature = "rust1", since = "1.0.0")] T),
+}
+
+#[stable(feature = "rust1", since = "1.0.0")]
+impl<T: crate::fmt::Debug> crate::fmt::Debug for Option<T> {
+    #[inline]
+    fn fmt(&self, f: &mut crate::fmt::Formatter<'_>) -> crate::fmt::Result {
+        crate::fmt::debug_option(
+            match self {
+                Some(v) => Some(v as &dyn crate::fmt::Debug),
+                None => None,
+            },
+            f,
+        )
+    }
 }
 
 /////////////////////////////////////////////////////////////////////////////

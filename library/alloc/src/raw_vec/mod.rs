@@ -151,7 +151,7 @@ impl<T> RawVec<T, Global> {
 impl RawVecInner<Global> {
     #[cfg(not(any(no_global_oom_handling, test)))]
     #[must_use]
-    #[inline]
+    #[inline(never)]
     fn with_capacity(capacity: usize, elem_layout: Layout) -> Self {
         match Self::try_allocate_in(capacity, AllocInit::Uninitialized, Global, elem_layout) {
             Ok(res) => res,
@@ -189,10 +189,20 @@ const impl<T, A: [const] Allocator + [const] Destruct> RawVec<T, A> {
         }
     }
 
+    #[cfg(not(no_global_oom_handling))]
+    #[inline]
+    pub(crate) unsafe fn from_copy_slice_in(src: *const T, len: usize, alloc: A) -> Self {
+        // SAFETY: Caller guarantees `src` is valid for `len` trivially-copyable `T`s.
+        Self {
+            inner: unsafe { RawVecInner::from_copy_slice_in(src.cast(), len, alloc, T::LAYOUT) },
+            _marker: PhantomData,
+        }
+    }
+
     /// A specialized version of `self.reserve(len, 1)` which requires the
     /// caller to ensure `len == self.capacity()`.
     #[cfg(not(no_global_oom_handling))]
-    #[inline(never)]
+    #[inline]
     pub(crate) fn grow_one(&mut self) {
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.grow_one(T::LAYOUT) }
@@ -359,6 +369,7 @@ impl<T, A: Allocator> RawVec<T, A> {
     }
 
     /// The same as `reserve`, but returns on errors instead of panicking or aborting.
+    #[inline]
     pub(crate) fn try_reserve(
         &mut self,
         len: usize,
@@ -386,12 +397,14 @@ impl<T, A: Allocator> RawVec<T, A> {
     ///
     /// Aborts on OOM.
     #[cfg(not(no_global_oom_handling))]
+    #[inline]
     pub(crate) fn reserve_exact(&mut self, len: usize, additional: usize) {
         // SAFETY: All calls on self.inner pass T::LAYOUT as the elem_layout
         unsafe { self.inner.reserve_exact(len, additional, T::LAYOUT) }
     }
 
     /// The same as `reserve_exact`, but returns on errors instead of panicking or aborting.
+    #[inline]
     pub(crate) fn try_reserve_exact(
         &mut self,
         len: usize,
@@ -448,7 +461,7 @@ const unsafe impl<#[may_dangle] T, A: [const] Allocator + [const] Destruct> Drop
 #[rustfmt::skip] // FIXME(fee1-dead): temporary measure before rustfmt is bumped
 const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
     #[cfg(not(no_global_oom_handling))]
-    #[inline]
+    #[inline(never)]
     fn with_capacity_in(capacity: usize, alloc: A, elem_layout: Layout) -> Self {
         match Self::try_allocate_in(capacity, AllocInit::Uninitialized, alloc, elem_layout) {
             Ok(this) => {
@@ -461,6 +474,25 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
             }
             Err(err) => handle_error(err),
         }
+    }
+
+    #[cfg(not(no_global_oom_handling))]
+    #[inline(never)]
+    pub(crate) unsafe fn from_copy_slice_in(
+        src: *const u8,
+        len: usize,
+        alloc: A,
+        elem_layout: Layout,
+    ) -> Self {
+        let this = Self::with_capacity_in(len, alloc, elem_layout);
+        let byte_len = len * elem_layout.size();
+        if byte_len > 0 {
+            // SAFETY: `this` was allocated for `len` elements of `elem_layout`, and `src` is valid.
+            unsafe {
+                ptr::copy_nonoverlapping(src, this.ptr.as_ptr(), byte_len);
+            }
+        }
+        this
     }
 
     fn try_allocate_in(
@@ -508,7 +540,8 @@ const impl<A: [const] Allocator + [const] Destruct> RawVecInner<A> {
     ///   initially construct `self`
     /// - `elem_layout`'s size must be a multiple of its alignment
     #[cfg(not(no_global_oom_handling))]
-    #[inline]
+    #[cold]
+    #[inline(never)]
     unsafe fn grow_one(&mut self, elem_layout: Layout) {
         // SAFETY: Precondition passed to caller
         if let Err(err) = unsafe { self.grow_amortized(self.cap.as_inner(), 1, elem_layout) } {
@@ -680,6 +713,7 @@ impl<A: Allocator> RawVecInner<A> {
         // handle_reserve behind a call, while making sure that this function is likely to be
         // inlined as just a comparison and a call if the comparison fails.
         #[cold]
+        #[inline(never)]
         unsafe fn do_reserve_and_handle<A: Allocator>(
             slf: &mut RawVecInner<A>,
             len: usize,
@@ -705,6 +739,7 @@ impl<A: Allocator> RawVecInner<A> {
     /// - `elem_layout` must be valid for `self`, i.e. it must be the same `elem_layout` used to
     ///   initially construct `self`
     /// - `elem_layout`'s size must be a multiple of its alignment
+    #[inline(never)]
     unsafe fn try_reserve(
         &mut self,
         len: usize,
@@ -730,6 +765,7 @@ impl<A: Allocator> RawVecInner<A> {
     ///   initially construct `self`
     /// - `elem_layout`'s size must be a multiple of its alignment
     #[cfg(not(no_global_oom_handling))]
+    #[inline(never)]
     unsafe fn reserve_exact(&mut self, len: usize, additional: usize, elem_layout: Layout) {
         // SAFETY: Precondition passed to caller
         if let Err(err) = unsafe { self.try_reserve_exact(len, additional, elem_layout) } {
@@ -741,6 +777,7 @@ impl<A: Allocator> RawVecInner<A> {
     /// - `elem_layout` must be valid for `self`, i.e. it must be the same `elem_layout` used to
     ///   initially construct `self`
     /// - `elem_layout`'s size must be a multiple of its alignment
+    #[inline(never)]
     unsafe fn try_reserve_exact(
         &mut self,
         len: usize,

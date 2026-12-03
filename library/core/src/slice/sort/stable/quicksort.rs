@@ -67,7 +67,7 @@ pub fn quicksort<T, F: FnMut(&T, &T) -> bool>(
         }
 
         if perform_equal_partition {
-            let mid_eq = stable_partition(v, scratch, pivot_pos, true, &mut |a, b| !is_less(b, a));
+            let mid_eq = stable_partition(v, scratch, pivot_pos, true, is_less);
             v = &mut v[mid_eq..];
             left_ancestor_pivot = None;
             continue;
@@ -93,6 +93,17 @@ fn stable_partition<T, F: FnMut(&T, &T) -> bool>(
     pivot_goes_left: bool,
     is_less: &mut F,
 ) -> usize {
+    #[inline(always)]
+    fn cmp_pivot<T, F: FnMut(&T, &T) -> bool>(
+        elem: &T,
+        pivot: &T,
+        invert: bool,
+        is_less: &mut F,
+    ) -> bool {
+        let (a, b) = if invert { (pivot, elem) } else { (elem, pivot) };
+        is_less(a, b) ^ invert
+    }
+
     let len = v.len();
 
     if intrinsics::unlikely(scratch.len() < len || pivot_pos >= len) {
@@ -129,16 +140,16 @@ fn stable_partition<T, F: FnMut(&T, &T) -> bool>(
                 const UNROLL_LEN: usize = 4;
                 let unroll_end = v_base.add(loop_end_pos.saturating_sub(UNROLL_LEN - 1));
                 while state.scan < unroll_end {
-                    state.partition_one(is_less(&*state.scan, &*pivot));
-                    state.partition_one(is_less(&*state.scan, &*pivot));
-                    state.partition_one(is_less(&*state.scan, &*pivot));
-                    state.partition_one(is_less(&*state.scan, &*pivot));
+                    state.partition_one(cmp_pivot(&*state.scan, &*pivot, pivot_goes_left, is_less));
+                    state.partition_one(cmp_pivot(&*state.scan, &*pivot, pivot_goes_left, is_less));
+                    state.partition_one(cmp_pivot(&*state.scan, &*pivot, pivot_goes_left, is_less));
+                    state.partition_one(cmp_pivot(&*state.scan, &*pivot, pivot_goes_left, is_less));
                 }
             }
 
             let loop_end = v_base.add(loop_end_pos);
             while state.scan < loop_end {
-                state.partition_one(is_less(&*state.scan, &*pivot));
+                state.partition_one(cmp_pivot(&*state.scan, &*pivot, pivot_goes_left, is_less));
             }
 
             if loop_end_pos == len {

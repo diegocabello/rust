@@ -59,16 +59,42 @@ impl<T> OnceBox<T> {
     }
 
     #[cold]
+    #[inline]
     fn initialize(&self, f: impl FnOnce() -> Pin<Box<T>>) -> Pin<&T> {
-        let new_ptr = Box::into_raw(unsafe { Pin::into_inner_unchecked(f()) });
-        match self.ptr.compare_exchange(null_mut(), new_ptr, Release, Acquire) {
-            Ok(_) => unsafe { Pin::new_unchecked(&*new_ptr) },
-            Err(ptr) => {
-                // Lost the race to another thread.
-                // Drop the value we created, and use the one from the other thread instead.
-                drop(unsafe { Box::from_raw(new_ptr) });
-                unsafe { Pin::new_unchecked(&*ptr) }
-            }
+        unsafe fn drop_box<T>(p: *mut ()) {
+            drop(unsafe { Box::from_raw(p.cast::<T>()) });
+        }
+        let mut f = Some(f);
+        let ptr = unsafe {
+            let slot = (&raw const self.ptr).cast::<Atomic<*mut ()>>();
+            initialize_raw(
+                &*slot,
+                &mut || {
+                    Box::into_raw(Pin::into_inner_unchecked(f.take().unwrap_unchecked()()))
+                        .cast::<()>()
+                },
+                drop_box::<T>,
+            )
+        };
+        unsafe { Pin::new_unchecked(&*ptr.cast::<T>()) }
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn initialize_raw(
+    slot: &Atomic<*mut ()>,
+    init: &mut dyn FnMut() -> *mut (),
+    drop_fn: unsafe fn(*mut ()),
+) -> *mut () {
+    let new_ptr = init();
+    match slot.compare_exchange(null_mut(), new_ptr, Release, Acquire) {
+        Ok(_) => new_ptr,
+        Err(ptr) => {
+            // Lost the race to another thread.
+            // Drop the value we created, and use the one from the other thread instead.
+            unsafe { drop_fn(new_ptr) };
+            ptr
         }
     }
 }

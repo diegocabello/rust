@@ -689,6 +689,11 @@ impl<'a> Linker for GccLinker<'a> {
         // reduction.
         } else if (self.is_gnu || self.sess.target.is_like_wasm) && !keep_metadata {
             self.link_arg("--gc-sections");
+            // On ELF LLD links when optimizing, enable safe Identical Code Folding
+            // (backed by `.llvm_addrsig` emitted in `PassWrapper.cpp`).
+            if self.is_gnu && self.uses_lld && self.sess.opts.optimize != OptLevel::No {
+                self.link_arg("--icf=safe");
+            }
         }
     }
 
@@ -697,9 +702,13 @@ impl<'a> Linker for GccLinker<'a> {
             return;
         }
 
-        // GNU-style linkers support optimization with -O. GNU ld doesn't
-        // need a numeric argument, but other linkers do.
-        if self.sess.optimization_objective() == config::OptimizationObjective::Speed {
+        // LLD `-O2` enables `.rodata` string suffix tail-merging and branch-to-branch
+        // optimization on all optimized builds, including `-Os` and `-Oz`.
+        if self.is_gnu && self.uses_lld && self.sess.opts.optimize != OptLevel::No {
+            self.link_arg("-O2");
+        } else if self.sess.optimization_objective() == config::OptimizationObjective::Speed {
+            // GNU-style linkers support optimization with -O. GNU ld doesn't
+            // need a numeric argument, but other linkers do.
             self.link_arg("-O1");
         }
     }
@@ -794,6 +803,24 @@ impl<'a> Linker for GccLinker<'a> {
             if self.sess.target.override_export_symbols.is_none()
                 && !should_export_executable_symbols
             {
+                if self.sess.target.is_like_darwin && self.sess.target.limit_rdylib_exports {
+                    if symbols.is_empty() {
+                        self.link_arg("-no_exported_symbols");
+                    } else {
+                        let path = tmpdir.join("list");
+                        let res = try {
+                            let mut f = File::create_buffered(&path)?;
+                            for sym in symbols {
+                                debug!("  _{}", sym.name);
+                                writeln!(f, "_{}", sym.name)?;
+                            }
+                        };
+                        if let Err(error) = res {
+                            self.sess.dcx().emit_fatal(diagnostics::LibDefWriteFailure { error });
+                        }
+                        self.link_arg("-exported_symbols_list").link_arg(path);
+                    }
+                }
                 return;
             }
         }

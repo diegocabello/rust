@@ -468,7 +468,8 @@ impl<I: Interner> TypeFolder<I> for Shifter<I> {
                 let debruijn = debruijn.shifted_in(self.amount);
                 Const::new_bound(self.cx, debruijn, bound_ct)
             }
-            _ => ct.super_fold_with(self),
+            _ if ct.has_vars_bound_at_or_above(self.current_index) => ct.super_fold_with(self),
+            _ => ct,
         }
     }
 
@@ -617,7 +618,8 @@ impl<I: Interner, D: BoundVarReplacerDelegate<I>> TypeFolder<I> for BoundVarRepl
                 debug_assert!(!ct.has_vars_bound_above(ty::INNERMOST));
                 shift_vars(self.cx, ct, self.current_index.as_u32())
             }
-            _ => ct.super_fold_with(self),
+            _ if ct.has_vars_bound_at_or_above(self.current_index) => ct.super_fold_with(self),
+            _ => ct,
         }
     }
 

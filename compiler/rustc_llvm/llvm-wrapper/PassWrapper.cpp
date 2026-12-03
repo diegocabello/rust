@@ -37,6 +37,7 @@
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/Transforms/IPO/FunctionImport.h"
+#include "llvm/Transforms/IPO/IROutliner.h"
 #include "llvm/Transforms/IPO/Internalize.h"
 #include "llvm/Transforms/IPO/LowerTypeTests.h"
 #include "llvm/Transforms/IPO/ThinLTOBitcodeWriter.h"
@@ -385,6 +386,13 @@ extern "C" LLVMTargetMachineRef LLVMRustCreateTargetMachine(
   Options.DataSections = DataSections;
   Options.FunctionSections = FunctionSections;
   Options.UniqueSectionNames = UniqueSectionNames;
+  // Emit `.llvm_addrsig` on optimized ELF objects so LLD `--icf=safe` can
+  // fold identical codegen sections while preserving function pointer identity.
+  if (Trip.isOSBinFormatELF() && OptLevel != CodeGenOptLevel::None &&
+      (Trip.isRISCV() || Trip.isARM() || Trip.isThumb() || Trip.isAArch64() ||
+       Trip.isX86())) {
+    Options.EmitAddrsig = true;
+  }
   Options.MCOptions.AsmVerbose = VerboseAsm;
   // Always preserve comments that were written by the user
   Options.MCOptions.PreserveAsmComments = true;
@@ -1066,6 +1074,16 @@ extern "C" LLVMRustResult LLVMRustOptimize(
           MPM = PB.buildLTODefaultPipeline(OptLevel, nullptr);
           NeedThinLTOBufferPasses = false;
           break;
+        }
+        // At `-Oz`, run LLVM's IR outliner directly on the final optimization
+        // pipeline (including post-link FatLTO/ThinLTO where `buildLTODefaultPipeline`
+        // does not invoke `OptimizerLastEPCallbacks`).
+        if (OptLevelRust == LLVMRustPassBuilderOptLevel::Oz &&
+            (OptStage == LLVMRustOptStage::ThinLTO ||
+             OptStage == LLVMRustOptStage::FatLTO ||
+             (OptStage == LLVMRustOptStage::PreLinkNoLTO &&
+              ThinLTOBufferRef == nullptr))) {
+          MPM.addPass(IROutlinerPass());
         }
       }
     } else {

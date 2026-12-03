@@ -352,6 +352,7 @@ impl<T: Hash, const N: usize> Hash for [T; N] {
 
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T: fmt::Debug, const N: usize> fmt::Debug for [T; N] {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&&self[..], f)
     }

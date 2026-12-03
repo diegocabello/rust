@@ -494,8 +494,7 @@ where
         }
 
         if let ty::Tuple(..) = goal.predicate.self_ty().kind() {
-            ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-                .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+            ecx.probe_unconditional_builtin_trait_candidate()
         } else {
             Err(NoSolution.into())
         }
@@ -509,8 +508,7 @@ where
             return Err(NoSolution.into());
         }
 
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_future_candidate(
@@ -534,8 +532,7 @@ where
         // Async coroutine unconditionally implement `Future`
         // Technically, we need to check that the future output type is Sized,
         // but that's already proven by the coroutine being WF.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_iterator_candidate(
@@ -559,8 +556,7 @@ where
         // Gen coroutines unconditionally implement `Iterator`
         // Technically, we need to check that the iterator output type is Sized,
         // but that's already proven by the coroutines being WF.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_fused_iterator_candidate(
@@ -582,8 +578,7 @@ where
         }
 
         // Gen coroutines unconditionally implement `FusedIterator`.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_async_iterator_candidate(
@@ -607,8 +602,7 @@ where
         // Gen coroutines unconditionally implement `Iterator`
         // Technically, we need to check that the iterator output type is Sized,
         // but that's already proven by the coroutines being WF.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_coroutine_candidate(
@@ -652,8 +646,7 @@ where
         }
 
         // `DiscriminantKind` is automatically implemented for every type.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_destruct_candidate(
@@ -666,8 +659,7 @@ where
 
         // `Destruct` is automatically implemented for every type in
         // non-const environments.
-        ecx.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
-            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
+        ecx.probe_unconditional_builtin_trait_candidate()
     }
 
     fn consider_builtin_transmute_candidate(
@@ -1751,6 +1743,14 @@ where
             self.assemble_and_evaluate_candidates(goal, AssembleCandidatesFrom::All)?;
         self.merge_trait_candidates(goal.predicate.def_id(), candidates, failed_candidate_info)
             .map_err(Into::into)
+    }
+
+    #[inline(never)]
+    fn probe_unconditional_builtin_trait_candidate(
+        &mut self,
+    ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
+        self.probe_builtin_trait_candidate(BuiltinImplSource::Misc)
+            .enter(|ecx| ecx.evaluate_added_goals_and_make_canonical_response(Certainty::Yes))
     }
 
     fn try_stall_coroutine(

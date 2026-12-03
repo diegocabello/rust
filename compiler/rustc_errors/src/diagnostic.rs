@@ -317,6 +317,148 @@ impl DiagInner {
 
         e.0.finish()
     }
+
+    /// Helper for pushing to `self.suggestions`.
+    ///
+    /// A new suggestion is added if suggestions are enabled for this diagnostic.
+    /// Otherwise, they are ignored.
+    fn push_suggestion(&mut self, suggestion: CodeSuggestion) {
+        for subst in &suggestion.substitutions {
+            for part in &subst.parts {
+                let span = part.span;
+                let call_site = span.ctxt().outer_expn_data().call_site;
+                if span.in_derive_expansion() && span.overlaps_or_adjacent(call_site) {
+                    // Ignore if spans is from derive macro.
+                    return;
+                }
+            }
+        }
+
+        if let Suggestions::Enabled(suggestions) = &mut self.suggestions {
+            suggestions.push(suggestion);
+        }
+    }
+
+    fn multipart_suggestion_with_style_inner(
+        &mut self,
+        msg: DiagMessage,
+        mut suggestion: Vec<(Span, String)>,
+        applicability: Applicability,
+        style: SuggestionStyle,
+    ) {
+        let mut seen = crate::FxHashSet::default();
+        suggestion.retain(|(span, msg)| seen.insert((span.lo(), span.hi(), msg.clone())));
+
+        let parts = suggestion
+            .into_iter()
+            .map(|(span, snippet)| SubstitutionPart { snippet, span })
+            .collect::<Vec<_>>();
+
+        assert!(!parts.is_empty());
+        debug_assert_eq!(
+            parts.iter().find(|part| part.span.is_empty() && part.snippet.is_empty()),
+            None,
+            "Span must not be empty and have no suggestion",
+        );
+        debug_assert_eq!(
+            parts.array_windows().find(|[a, b]| a.span.overlaps(b.span)),
+            None,
+            "suggestion must not have overlapping parts",
+        );
+
+        self.push_suggestion(CodeSuggestion {
+            substitutions: vec![Substitution { parts }],
+            msg,
+            style,
+            applicability,
+        });
+    }
+
+    fn span_suggestion_with_style_inner(
+        &mut self,
+        sp: Span,
+        msg: DiagMessage,
+        snippet: String,
+        applicability: Applicability,
+        style: SuggestionStyle,
+    ) {
+        debug_assert!(
+            !(sp.is_empty() && snippet.is_empty()),
+            "Span must not be empty and have no suggestion"
+        );
+        self.push_suggestion(CodeSuggestion {
+            substitutions: vec![Substitution {
+                parts: vec![SubstitutionPart { snippet, span: sp }],
+            }],
+            msg,
+            style,
+            applicability,
+        });
+    }
+
+    fn span_suggestions_with_style_inner(
+        &mut self,
+        sp: Span,
+        msg: DiagMessage,
+        suggestions: &mut dyn Iterator<Item = String>,
+        applicability: Applicability,
+        style: SuggestionStyle,
+    ) {
+        let substitutions = suggestions
+            .map(|snippet| {
+                debug_assert!(
+                    !(sp.is_empty() && snippet.is_empty()),
+                    "Span `{sp:?}` must not be empty and have no suggestion"
+                );
+                Substitution { parts: vec![SubstitutionPart { snippet, span: sp }] }
+            })
+            .collect();
+        self.push_suggestion(CodeSuggestion {
+            substitutions,
+            msg,
+            style,
+            applicability,
+        });
+    }
+
+    fn multipart_suggestions_inner(
+        &mut self,
+        msg: DiagMessage,
+        suggestions: &mut dyn Iterator<Item = Vec<(Span, String)>>,
+        applicability: Applicability,
+    ) {
+        let substitutions = suggestions
+            .map(|sugg| {
+                let mut parts = sugg
+                    .into_iter()
+                    .map(|(span, snippet)| SubstitutionPart { snippet, span })
+                    .collect::<Vec<_>>();
+
+                parts.sort_unstable_by_key(|part| part.span.lo_hi());
+
+                assert!(!parts.is_empty());
+                debug_assert_eq!(
+                    parts.iter().find(|part| part.span.is_empty() && part.snippet.is_empty()),
+                    None,
+                    "Span must not be empty and have no suggestion",
+                );
+                debug_assert_eq!(
+                    parts.array_windows().find(|[a, b]| a.span.overlaps(b.span)),
+                    None,
+                    "suggestion must not have overlapping parts",
+                );
+
+                Substitution { parts }
+            })
+            .collect();
+
+        self.push_suggestion(CodeSuggestion {
+            substitutions,
+            msg,
+            style: SuggestionStyle::ShowAlways,
+            applicability,
+        });
+    }
 }
 
 /// A "sub"-diagnostic attached to a parent diagnostic.
@@ -737,27 +879,6 @@ impl<'a> Diag<'a> {
         self
     }
 
-    /// Helper for pushing to `self.suggestions`.
-    ///
-    /// A new suggestion is added if suggestions are enabled for this diagnostic.
-    /// Otherwise, they are ignored.
-    fn push_suggestion(&mut self, suggestion: CodeSuggestion) {
-        for subst in &suggestion.substitutions {
-            for part in &subst.parts {
-                let span = part.span;
-                let call_site = span.ctxt().outer_expn_data().call_site;
-                if span.in_derive_expansion() && span.overlaps_or_adjacent(call_site) {
-                    // Ignore if spans is from derive macro.
-                    return;
-                }
-            }
-        }
-
-        if let Suggestions::Enabled(suggestions) = &mut self.suggestions {
-            suggestions.push(suggestion);
-        }
-    }
-
     with_fn! { with_multipart_suggestion,
     /// Show a suggestion that has multiple parts to it, always as its own subdiagnostic.
     /// In other words, multiple changes need to be applied as part of this suggestion.
@@ -779,36 +900,11 @@ impl<'a> Diag<'a> {
     pub fn multipart_suggestion_with_style(
         &mut self,
         msg: impl Into<DiagMessage>,
-        mut suggestion: Vec<(Span, String)>,
+        suggestion: Vec<(Span, String)>,
         applicability: Applicability,
         style: SuggestionStyle,
     ) -> &mut Self {
-        let mut seen = crate::FxHashSet::default();
-        suggestion.retain(|(span, msg)| seen.insert((span.lo(), span.hi(), msg.clone())));
-
-        let parts = suggestion
-            .into_iter()
-            .map(|(span, snippet)| SubstitutionPart { snippet, span })
-            .collect::<Vec<_>>();
-
-        assert!(!parts.is_empty());
-        debug_assert_eq!(
-            parts.iter().find(|part| part.span.is_empty() && part.snippet.is_empty()),
-            None,
-            "Span must not be empty and have no suggestion",
-        );
-        debug_assert_eq!(
-            parts.array_windows().find(|[a, b]| a.span.overlaps(b.span)),
-            None,
-            "suggestion must not have overlapping parts",
-        );
-
-        self.push_suggestion(CodeSuggestion {
-            substitutions: vec![Substitution { parts }],
-            msg: msg.into(),
-            style,
-            applicability,
-        });
+        self.multipart_suggestion_with_style_inner(msg.into(), suggestion, applicability, style);
         self
     }
 
@@ -877,18 +973,13 @@ impl<'a> Diag<'a> {
         applicability: Applicability,
         style: SuggestionStyle,
     ) -> &mut Self {
-        debug_assert!(
-            !(sp.is_empty() && suggestion.to_string().is_empty()),
-            "Span must not be empty and have no suggestion"
-        );
-        self.push_suggestion(CodeSuggestion {
-            substitutions: vec![Substitution {
-                parts: vec![SubstitutionPart { snippet: suggestion.to_string(), span: sp }],
-            }],
-            msg: msg.into(),
-            style,
+        self.span_suggestion_with_style_inner(
+            sp,
+            msg.into(),
+            suggestion.to_string(),
             applicability,
-        });
+            style,
+        );
         self
     } }
 
@@ -938,22 +1029,13 @@ impl<'a> Diag<'a> {
         applicability: Applicability,
         style: SuggestionStyle,
     ) -> &mut Self {
-        let substitutions = suggestions
-            .into_iter()
-            .map(|snippet| {
-                debug_assert!(
-                    !(sp.is_empty() && snippet.is_empty()),
-                    "Span `{sp:?}` must not be empty and have no suggestion"
-                );
-                Substitution { parts: vec![SubstitutionPart { snippet, span: sp }] }
-            })
-            .collect();
-        self.push_suggestion(CodeSuggestion {
-            substitutions,
-            msg: msg.into(),
-            style,
+        self.span_suggestions_with_style_inner(
+            sp,
+            msg.into(),
+            &mut suggestions.into_iter(),
             applicability,
-        });
+            style,
+        );
         self
     }
 
@@ -966,38 +1048,11 @@ impl<'a> Diag<'a> {
         suggestions: impl IntoIterator<Item = Vec<(Span, String)>>,
         applicability: Applicability,
     ) -> &mut Self {
-        let substitutions = suggestions
-            .into_iter()
-            .map(|sugg| {
-                let mut parts = sugg
-                    .into_iter()
-                    .map(|(span, snippet)| SubstitutionPart { snippet, span })
-                    .collect::<Vec<_>>();
-
-                parts.sort_unstable_by_key(|part| part.span.lo_hi());
-
-                assert!(!parts.is_empty());
-                debug_assert_eq!(
-                    parts.iter().find(|part| part.span.is_empty() && part.snippet.is_empty()),
-                    None,
-                    "Span must not be empty and have no suggestion",
-                );
-                debug_assert_eq!(
-                    parts.array_windows().find(|[a, b]| a.span.overlaps(b.span)),
-                    None,
-                    "suggestion must not have overlapping parts",
-                );
-
-                Substitution { parts }
-            })
-            .collect();
-
-        self.push_suggestion(CodeSuggestion {
-            substitutions,
-            msg: msg.into(),
-            style: SuggestionStyle::ShowAlways,
+        self.multipart_suggestions_inner(
+            msg.into(),
+            &mut suggestions.into_iter(),
             applicability,
-        });
+        );
         self
     }
 

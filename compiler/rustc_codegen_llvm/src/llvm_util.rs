@@ -15,7 +15,7 @@ use rustc_codegen_ssa::{TargetConfig, target_features};
 use rustc_data_structures::fx::FxHashSet;
 use rustc_data_structures::small_c_str::SmallCStr;
 use rustc_fs_util::path_to_c_string;
-use rustc_session::config::{NATIVE_CPU, PrintKind, PrintRequest};
+use rustc_session::config::{NATIVE_CPU, OptLevel, PrintKind, PrintRequest};
 use rustc_session::{EarlySession, Session};
 use rustc_span::{bug, sym};
 use rustc_target::spec::{
@@ -138,6 +138,23 @@ unsafe fn configure_llvm(sess: &EarlySession) {
 
         // Use non-zero `import-instr-limit` multiplier for cold callsites.
         add("-import-cold-multiplier=0.1", false);
+
+        // Enable LLVM's MachineOutliner on optimized builds (excluding SizeMin,
+        // where AArch64 already enables target-default outlining automatically),
+        // and moderate the `inlinehint` boost (since Rust uses `#[inline]` broadly
+        // for cross-crate visibility).
+        if matches!(
+            sess.opts.optimize,
+            OptLevel::Less | OptLevel::More | OptLevel::Aggressive | OptLevel::Size
+        ) {
+            add("-enable-machine-outliner", false);
+            add("-machine-outliner-reruns=1", false);
+            add("-inlinehint-threshold=225", false);
+        } else if sess.opts.optimize == OptLevel::SizeMin {
+            // Keep target-default MachineOutliner at -Oz (which already enables it on
+            // AArch64, RISC-V, and ARM Thumb-2), and allow a second pass to catch nested repeats.
+            add("-machine-outliner-reruns=2", false);
+        }
 
         if sess.print_llvm_stats() || sess.print_llvm_stats_json().is_some() {
             add("-stats", false);
@@ -773,6 +790,18 @@ pub(crate) fn global_llvm_features(sess: &EarlySession, for_cfg: bool) -> Vec<St
     // feature implications that we do not want).
     if !for_cfg {
         target_features::flag_to_backend_features(sess, extend_backend_features);
+
+        // For RISC-V size-optimized builds (`-Os`/`-Oz`), enable psABI `+save-restore`
+        // prologue/epilogue millicode outlining (provided by `compiler-builtins`) unless
+        // targeting RV32E (`+e`), Zcmp (`+zcmp`), or explicitly overridden by the user.
+        if matches!(sess.target.arch, Arch::RiscV32 | Arch::RiscV64)
+            && matches!(sess.opts.optimize, OptLevel::Size | OptLevel::SizeMin)
+            && !features
+                .iter()
+                .any(|f| matches!(f.as_str(), "+e" | "+zcmp" | "-save-restore" | "+save-restore"))
+        {
+            features.push("+save-restore".into());
+        }
     }
 
     // `-C` flags that map to LLVM target features.

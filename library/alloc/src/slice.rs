@@ -444,18 +444,8 @@ impl<T> [T] {
         impl<T: TrivialClone> ConvertVec for T {
             #[inline]
             fn to_vec<A: Allocator>(s: &[Self], alloc: A) -> Vec<Self, A> {
-                let len = s.len();
-                let mut v = Vec::with_capacity_in(len, alloc);
-                if len > 0 {
-                    // SAFETY:
-                    // allocated above with the capacity of `s`, and initialize to `s.len()` in
-                    // ptr::copy_to_non_overlapping below.
-                    unsafe {
-                        s.as_ptr().copy_to_nonoverlapping(v.as_mut_ptr(), len);
-                        v.set_len(len);
-                    }
-                }
-                v
+                // SAFETY: `T: TrivialClone`, so bitwise copying `s` into a freshly allocated buffer is sound.
+                unsafe { Vec::from_copy_slice_in(s, alloc) }
             }
         }
     }

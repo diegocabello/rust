@@ -5,7 +5,8 @@ use rustc_span::bug;
 use rustc_type_ir::TypeFoldable;
 
 use crate::ty::{
-    self, Binder, Flags, Ty, TyCtxt, TypeFlags, TypeSuperVisitable, TypeVisitable, TypeVisitor,
+    self, Binder, Flags, Ty, TyCtxt, TypeFlags, TypeSuperVisitable, TypeVisitable,
+    TypeVisitableExt, TypeVisitor,
 };
 
 ///////////////////////////////////////////////////////////////////////////
@@ -178,6 +179,10 @@ impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for LateBoundRegionsCollector<'tcx> {
     }
 
     fn visit_ty(&mut self, t: Ty<'tcx>) {
+        if !t.has_vars_bound_at_or_above(self.current_index) {
+            return;
+        }
+
         if self.just_constrained {
             match t.kind() {
                 // If we are only looking for "constrained" regions, we have to ignore the
@@ -200,6 +205,10 @@ impl<'tcx> TypeVisitor<TyCtxt<'tcx>> for LateBoundRegionsCollector<'tcx> {
     }
 
     fn visit_const(&mut self, c: ty::Const<'tcx>) {
+        if !c.has_vars_bound_at_or_above(self.current_index) {
+            return;
+        }
+
         // if we are only looking for "constrained" region, we have to
         // ignore the inputs of an alias const, as they may not appear
         // in the normalized form

@@ -4620,8 +4620,20 @@ const impl<T> Default for Vec<T> {
 
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T: fmt::Debug, A: Allocator> fmt::Debug for Vec<T, A> {
+    #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&**self, f)
+    }
+}
+
+#[cfg(not(no_global_oom_handling))]
+impl<T, A: Allocator> Vec<T, A> {
+    #[inline]
+    pub(crate) unsafe fn from_copy_slice_in(s: &[T], alloc: A) -> Self {
+        let len = s.len();
+        // SAFETY: caller guarantees `T` is trivially copyable.
+        let buf = unsafe { RawVec::from_copy_slice_in(s.as_ptr(), len, alloc) };
+        Vec { buf, len }
     }
 }
 

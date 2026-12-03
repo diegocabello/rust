@@ -94,7 +94,7 @@ use rustc_middle::middle::codegen_fn_attrs::{CodegenFnAttrFlags, CodegenFnAttrs}
 use rustc_middle::mono::{InstantiationMode, MonoItem};
 use rustc_middle::query::Providers;
 use rustc_middle::ty::{self, Instance, InstanceKind, TyCtxt};
-use rustc_session::config::SymbolManglingVersion;
+use rustc_session::config::{OptLevel, SymbolManglingVersion};
 use tracing::debug;
 
 mod export;
@@ -283,11 +283,23 @@ fn compute_symbol_name<'tcx>(
         InstantiationMode::GloballyShared { may_conflict: true }
     );
 
+    let is_local_copy = matches!(
+        MonoItem::Fn(instance).instantiation_mode(tcx),
+        InstantiationMode::LocalCopy
+    );
+    let coalesce_local_copy = is_local_copy
+        && tcx.sess.opts.optimize != OptLevel::No
+        && !tcx.is_compiler_builtins(LOCAL_CRATE)
+        && instance.upstream_monomorphization(tcx).is_none();
+
     // If this is an instance of a generic function, we also hash in
     // the ID of the instantiating crate. This avoids symbol conflicts
     // in case the same instances is emitted in two crates of the same
     // project.
-    let avoid_cross_crate_conflicts = is_generic(instance) || is_globally_shared_function;
+    // Optimized LocalCopy items are emitted as hidden linkonce_odr, so omitting
+    // the instantiating crate lets the linker coalesce identical copies across crates.
+    let avoid_cross_crate_conflicts =
+        (is_generic(instance) && !coalesce_local_copy) || is_globally_shared_function;
 
     let instantiating_crate = avoid_cross_crate_conflicts.then(compute_instantiating_crate);
 

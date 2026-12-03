@@ -1194,6 +1194,8 @@ fn should_encode_mir(
                 return (false, false);
             }
             let opt = tcx.sess.opts.unstable_opts.always_encode_mir
+                || tcx.lang_items().get(rustc_attr_ir::LangItem::PanicImpl)
+                    == Some(def_id.to_def_id())
                 || (reachable_set.is_some_and(|reachable_set| reachable_set.contains(&def_id))
                     && (tcx.generics_of(def_id).requires_monomorphization(tcx)
                         || tcx.cross_crate_inlinable(def_id)));

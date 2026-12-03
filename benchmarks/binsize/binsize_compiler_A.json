@@ -1,0 +1,42 @@
+[
+  {
+    "total_bytes": 435328,
+    "stripped_bytes": 335984,
+    "seg_text_bytes": 294912,
+    "sec_text_bytes": 230948,
+    "std_text_bytes": 133488,
+    "name": "helloworld(rel)"
+  },
+  {
+    "total_bytes": 435424,
+    "stripped_bytes": 336000,
+    "seg_text_bytes": 294912,
+    "sec_text_bytes": 230948,
+    "std_text_bytes": 133544,
+    "name": "helloworld(opt-z)"
+  },
+  {
+    "total_bytes": 5186640,
+    "stripped_bytes": 3585672,
+    "seg_text_bytes": 3145728,
+    "sec_text_bytes": 2106852,
+    "std_text_bytes": 593560,
+    "name": "ripgrep-14.1.1(rel)"
+  },
+  {
+    "total_bytes": 6415200,
+    "stripped_bytes": 2820312,
+    "seg_text_bytes": 2359296,
+    "sec_text_bytes": 1406756,
+    "std_text_bytes": 495864,
+    "name": "ripgrep-14.1.1(opt-z)"
+  },
+  {
+    "total_bytes": 1166816,
+    "stripped_bytes": 1166848,
+    "seg_text_bytes": 1064960,
+    "sec_text_bytes": 930596,
+    "std_text_bytes": 0,
+    "name": "eza-0.21.2(rel)"
+  }
+]

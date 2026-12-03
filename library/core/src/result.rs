@@ -550,7 +550,7 @@ use crate::{fmt, hint};
 ///
 /// See the [module documentation](self) for details.
 #[doc(search_unbox)]
-#[derive(Copy, Debug, Hash)]
+#[derive(Copy, Hash)]
 #[derive_const(PartialEq, PartialOrd, Eq, Ord)]
 #[must_use = "this `Result` may be an `Err` variant, which should be handled"]
 #[rustc_diagnostic_item = "Result"]
@@ -565,6 +565,20 @@ pub enum Result<T, E> {
     #[lang = "Err"]
     #[stable(feature = "rust1", since = "1.0.0")]
     Err(#[stable(feature = "rust1", since = "1.0.0")] E),
+}
+
+#[stable(feature = "rust1", since = "1.0.0")]
+impl<T: fmt::Debug, E: fmt::Debug> fmt::Debug for Result<T, E> {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::debug_result(
+            match self {
+                Ok(v) => Ok(v as &dyn fmt::Debug),
+                Err(e) => Err(e as &dyn fmt::Debug),
+            },
+            f,
+        )
+    }
 }
 
 /////////////////////////////////////////////////////////////////////////////

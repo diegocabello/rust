@@ -511,7 +511,7 @@ where
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("trait aliases do not have associated types: {:?}", goal);
+        no_assoc_type_panic("trait aliases", goal)
     }
 
     fn consider_builtin_sizedness_candidates(
@@ -519,28 +519,28 @@ where
         goal: Goal<I, Self>,
         _sizedness: SizedTraitKind,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`Sized`/`MetaSized` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`Sized`/`MetaSized`", goal)
     }
 
     fn consider_builtin_copy_clone_candidate(
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`Copy`/`Clone` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`Copy`/`Clone`", goal)
     }
 
     fn consider_builtin_fn_ptr_trait_candidate(
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`FnPtr` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`FnPtr`", goal)
     }
 
     fn consider_builtin_fn_static_trait_candidate(
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`FnStatic` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`FnStatic`", goal)
     }
 
     fn consider_builtin_fn_trait_candidates(
@@ -719,7 +719,7 @@ where
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`Tuple` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`Tuple`", goal)
     }
 
     fn consider_builtin_pointee_candidate(
@@ -849,18 +849,12 @@ where
 
         let term = args.as_coroutine().return_ty().into();
 
-        Self::probe_and_consider_implied_clause(
-            ecx,
-            CandidateSource::BuiltinImpl(BuiltinImplSource::Misc),
+        // Technically, we need to check that the future type is Sized,
+        // but that's already proven by the coroutine being WF.
+        ecx.probe_builtin_projection_clause(
             goal,
-            ty::ProjectionClause {
-                projection_term: ty::AliasTerm::new(ecx.cx(), goal.predicate.alias.kind, [self_ty]),
-                term,
-            }
-            .upcast(cx),
-            // Technically, we need to check that the future type is Sized,
-            // but that's already proven by the coroutine being WF.
-            [],
+            ty::AliasTerm::new(cx, goal.predicate.alias.kind, [self_ty]),
+            term,
         )
     }
 
@@ -881,18 +875,12 @@ where
 
         let term = args.as_coroutine().yield_ty().into();
 
-        Self::probe_and_consider_implied_clause(
-            ecx,
-            CandidateSource::BuiltinImpl(BuiltinImplSource::Misc),
+        // Technically, we need to check that the iterator type is Sized,
+        // but that's already proven by the generator being WF.
+        ecx.probe_builtin_projection_clause(
             goal,
-            ty::ProjectionClause {
-                projection_term: ty::AliasTerm::new(ecx.cx(), goal.predicate.alias.kind, [self_ty]),
-                term,
-            }
-            .upcast(cx),
-            // Technically, we need to check that the iterator type is Sized,
-            // but that's already proven by the generator being WF.
-            [],
+            ty::AliasTerm::new(cx, goal.predicate.alias.kind, [self_ty]),
+            term,
         )
     }
 
@@ -900,7 +888,7 @@ where
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`FusedIterator` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`FusedIterator`", goal)
     }
 
     fn consider_builtin_async_iterator_candidate(
@@ -966,22 +954,12 @@ where
             panic!("unexpected associated item `{:?}` for `{self_ty:?}`", def_id)
         };
 
-        Self::probe_and_consider_implied_clause(
-            ecx,
-            CandidateSource::BuiltinImpl(BuiltinImplSource::Misc),
+        // Technically, we need to check that the coroutine type is Sized,
+        // but that's already proven by the coroutine being WF.
+        ecx.probe_builtin_projection_clause(
             goal,
-            ty::ProjectionClause {
-                projection_term: ty::AliasTerm::new(
-                    ecx.cx(),
-                    goal.predicate.alias.kind,
-                    [self_ty, coroutine.resume_ty()],
-                ),
-                term,
-            }
-            .upcast(cx),
-            // Technically, we need to check that the coroutine type is Sized,
-            // but that's already proven by the coroutine being WF.
-            [],
+            ty::AliasTerm::new(cx, goal.predicate.alias.kind, [self_ty, coroutine.resume_ty()]),
+            term,
         )
     }
 
@@ -989,7 +967,7 @@ where
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Vec<Candidate<I>>, RerunNonErased> {
-        panic!("`Unsize` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`Unsize`", goal)
     }
 
     fn consider_builtin_discriminant_kind_candidate(
@@ -1059,21 +1037,21 @@ where
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`Destruct` does not have an associated type: {:?}", goal);
+        no_assoc_type_panic("`Destruct`", goal)
     }
 
     fn consider_builtin_transmute_candidate(
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        panic!("`TransmuteFrom` does not have an associated type: {:?}", goal)
+        no_assoc_type_panic("`TransmuteFrom`", goal)
     }
 
     fn consider_builtin_bikeshed_guaranteed_no_drop_candidate(
         _ecx: &mut EvalCtxt<'_, D>,
         goal: Goal<I, Self>,
     ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
-        unreachable!("`BikeshedGuaranteedNoDrop` does not have an associated type: {:?}", goal)
+        no_assoc_type_panic("`BikeshedGuaranteedNoDrop`", goal)
     }
 
     fn consider_builtin_field_candidate(
@@ -1108,11 +1086,34 @@ where
     }
 }
 
+#[cold]
+#[inline(never)]
+fn no_assoc_type_panic<I: Interner>(what: &'static str, goal: Goal<I, ty::NormalizesTo<I>>) -> ! {
+    panic!("{what} does not have an associated type: {goal:?}")
+}
+
 impl<D, I> EvalCtxt<'_, D>
 where
     D: SolverDelegate<Interner = I>,
     I: Interner,
 {
+    #[inline(never)]
+    fn probe_builtin_projection_clause(
+        &mut self,
+        goal: Goal<I, ty::NormalizesTo<I>>,
+        projection_term: ty::AliasTerm<I>,
+        term: I::Term,
+    ) -> Result<Candidate<I>, NoSolutionOrRerunNonErased> {
+        let cx = self.cx();
+        <ty::NormalizesTo<I> as assembly::GoalKind<D>>::probe_and_consider_implied_clause(
+            self,
+            CandidateSource::BuiltinImpl(BuiltinImplSource::Misc),
+            goal,
+            ty::ProjectionClause { projection_term, term }.upcast(cx),
+            [],
+        )
+    }
+
     fn translate_args(
         &mut self,
         goal: Goal<I, ty::NormalizesTo<I>>,

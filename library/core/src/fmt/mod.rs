@@ -183,7 +183,14 @@ pub trait Write {
     /// ```
     #[stable(feature = "fmt_write_char", since = "1.1.0")]
     fn write_char(&mut self, c: char) -> Result {
-        self.write_str(c.encode_utf8(&mut [0; char::MAX_LEN_UTF8]))
+        if c.is_ascii() {
+            let b = c as u8;
+            // SAFETY: `b` is a valid ASCII byte.
+            self.write_str(unsafe { crate::str::from_utf8_unchecked(crate::slice::from_ref(&b)) })
+        } else {
+            let mut buf = [0u8; char::MAX_LEN_UTF8];
+            self.write_str(encode_utf8_non_ascii(c, &mut buf))
+        }
     }
 
     /// Glue for usage of the [`write!`] macro with implementors of this trait.
@@ -3080,6 +3087,52 @@ impl<T: PointeeSized> Debug for *mut T {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn encode_utf8_non_ascii(c: char, buf: &mut [u8; char::MAX_LEN_UTF8]) -> &str {
+    c.encode_utf8(buf)
+}
+
+#[inline(never)]
+pub(crate) fn debug_option(v: Option<&dyn Debug>, f: &mut Formatter<'_>) -> Result {
+    match v {
+        Some(v) => f.debug_struct_field1_finish("Some", v),
+        None => f.write_str("None"),
+    }
+}
+
+#[inline(never)]
+pub(crate) fn debug_result(v: crate::result::Result<&dyn Debug, &dyn Debug>, f: &mut Formatter<'_>) -> Result {
+    match v {
+        Ok(v) => f.debug_struct_field1_finish("Ok", v),
+        Err(e) => f.debug_struct_field1_finish("Err", e),
+    }
+}
+
+#[inline(never)]
+unsafe fn debug_slice(
+    ptr: *const u8,
+    len: usize,
+    stride: usize,
+    fmt_elem: unsafe fn(*const u8, &mut Formatter<'_>) -> Result,
+    f: &mut Formatter<'_>,
+) -> Result {
+    struct Elem(*const u8, unsafe fn(*const u8, &mut Formatter<'_>) -> Result);
+    impl Debug for Elem {
+        fn fmt(&self, f: &mut Formatter<'_>) -> Result {
+            // SAFETY: caller guarantees `self.0` points to a valid element for `self.1`.
+            unsafe { (self.1)(self.0, f) }
+        }
+    }
+    let mut list = f.debug_list();
+    for i in 0..len {
+        // SAFETY: `i < len` and `ptr` is valid for `len` elements of size `stride`.
+        let elem_ptr = unsafe { ptr.add(i * stride) };
+        list.entry(&Elem(elem_ptr, fmt_elem));
+    }
+    list.finish()
+}
+
 macro_rules! peel {
     ($name:ident, $($other:ident,)*) => (tuple! { $($other,)* })
 }
@@ -3093,13 +3146,8 @@ macro_rules! tuple {
             impl<$($name:Debug),+> Debug for ($($name,)+) {
                 #[allow(non_snake_case, unused_assignments)]
                 fn fmt(&self, f: &mut Formatter<'_>) -> Result {
-                    let mut builder = f.debug_tuple("");
                     let ($(ref $name,)+) = *self;
-                    $(
-                        builder.field(&$name);
-                    )+
-
-                    builder.finish()
+                    f.debug_struct_fields_finish("", &[$(&$name as &dyn Debug),+])
                 }
             }
         }
@@ -3126,7 +3174,14 @@ tuple! { E, D, C, B, A, Z, Y, X, W, V, U, T, }
 #[stable(feature = "rust1", since = "1.0.0")]
 impl<T: Debug> Debug for [T] {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result {
-        f.debug_list().entries(self.iter()).finish()
+        unsafe fn fmt_elem<T: Debug>(ptr: *const u8, f: &mut Formatter<'_>) -> Result {
+            // SAFETY: `ptr` points to a valid `T` within `self`.
+            unsafe { (&*ptr.cast::<T>()).fmt(f) }
+        }
+        // SAFETY: `self.as_ptr()` is valid for `self.len()` elements of size `size_of::<T>()`.
+        unsafe {
+            debug_slice(self.as_ptr().cast(), self.len(), crate::mem::size_of::<T>(), fmt_elem::<T>, f)
+        }
     }
 }
 

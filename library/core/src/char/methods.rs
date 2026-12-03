@@ -2620,15 +2620,24 @@ pub const fn encode_utf8_raw(code: u32, dst: &mut [u8]) -> &mut [u8] {
 #[doc(hidden)]
 #[inline]
 pub const unsafe fn encode_utf8_raw_unchecked(code: u32, dst: *mut u8) {
-    let len = len_utf8(code);
     // SAFETY: The caller must guarantee that the buffer pointed to by `dst`
-    // is at least `len` bytes long.
+    // is at least `len_utf8(code)` bytes long.
     unsafe {
-        if len == 1 {
+        if code < MAX_ONE_B {
             *dst = code as u8;
             return;
         }
+        encode_utf8_multibyte_unchecked(code, dst);
+    }
+}
 
+#[cold]
+#[inline(never)]
+const unsafe fn encode_utf8_multibyte_unchecked(code: u32, dst: *mut u8) {
+    let len = len_utf8(code);
+    // SAFETY: The caller must guarantee that `code >= MAX_ONE_B` and that `dst`
+    // is at least `len` bytes long.
+    unsafe {
         let last1 = (code >> 0 & 0x3F) as u8 | TAG_CONT;
         let last2 = (code >> 6 & 0x3F) as u8 | TAG_CONT;
         let last3 = (code >> 12 & 0x3F) as u8 | TAG_CONT;

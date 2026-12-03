@@ -49,7 +49,7 @@ pub(crate) fn quicksort<'a, T, F>(
         // This case is usually hit when the slice contains many duplicate elements.
         if let Some(p) = ancestor_pivot {
             if !is_less(p, &v[pivot_pos]) {
-                let num_lt = partition(v, pivot_pos, &mut |a, b| !is_less(b, a));
+                let num_lt = partition(v, pivot_pos, true, is_less);
 
                 // Continue sorting elements greater than the pivot. We know that `num_lt` contains
                 // the pivot. So we can continue after `num_lt`.
@@ -60,7 +60,7 @@ pub(crate) fn quicksort<'a, T, F>(
         }
 
         // Partition the slice.
-        let num_lt = partition(v, pivot_pos, is_less);
+        let num_lt = partition(v, pivot_pos, false, is_less);
         // SAFETY: partition ensures that `num_lt` will be in-bounds.
         unsafe { intrinsics::assume(num_lt < v.len()) };
 
@@ -90,7 +90,18 @@ pub(crate) fn quicksort<'a, T, F>(
 /// unspecified. All original elements will remain in `v` and any possible modifications via
 /// interior mutability will be observable. Same is true if `is_less` panics or `v.len()`
 /// exceeds `scratch.len()`.
-pub(crate) fn partition<T, F>(v: &mut [T], pivot: usize, is_less: &mut F) -> usize
+#[inline(always)]
+fn cmp_pivot<T, F: FnMut(&T, &T) -> bool>(
+    elem: &T,
+    pivot: &T,
+    invert: bool,
+    is_less: &mut F,
+) -> bool {
+    let (a, b) = if invert { (pivot, elem) } else { (elem, pivot) };
+    is_less(a, b) ^ invert
+}
+
+pub(crate) fn partition<T, F>(v: &mut [T], pivot: usize, invert: bool, is_less: &mut F) -> usize
 where
     F: FnMut(&T, &T) -> bool,
 {
@@ -121,7 +132,7 @@ where
 
     // This construct is used to limit the LLVM IR generated, which saves large amounts of
     // compile-time by only instantiating the code that is needed. Idea by Frank Steffahn.
-    let num_lt = (const { inst_partition::<T, F>() })(v_without_pivot, pivot, is_less);
+    let num_lt = (const { inst_partition::<T, F>() })(v_without_pivot, pivot, invert, is_less);
 
     if num_lt >= len {
         intrinsics::abort_immediate();
@@ -136,7 +147,7 @@ where
     num_lt
 }
 
-const fn inst_partition<T, F: FnMut(&T, &T) -> bool>() -> fn(&mut [T], &T, &mut F) -> usize {
+const fn inst_partition<T, F: FnMut(&T, &T) -> bool>() -> fn(&mut [T], &T, bool, &mut F) -> usize {
     const MAX_BRANCHLESS_PARTITION_SIZE: usize = 96;
     if size_of::<T>() <= MAX_BRANCHLESS_PARTITION_SIZE {
         // Specialize for types that are relatively cheap to copy, where branchless optimizations
@@ -151,7 +162,12 @@ const fn inst_partition<T, F: FnMut(&T, &T) -> bool>() -> fn(&mut [T], &T, &mut 
 }
 
 /// See [`partition`].
-fn partition_hoare_branchy_cyclic<T, F>(v: &mut [T], pivot: &T, is_less: &mut F) -> usize
+fn partition_hoare_branchy_cyclic<T, F>(
+    v: &mut [T],
+    pivot: &T,
+    invert: bool,
+    is_less: &mut F,
+) -> usize
 where
     F: FnMut(&T, &T) -> bool,
 {
@@ -187,14 +203,14 @@ where
 
         loop {
             // Find the first element greater than the pivot.
-            while left < right && is_less(&*left, pivot) {
+            while left < right && cmp_pivot(&*left, pivot, invert, is_less) {
                 left = left.add(1);
             }
 
             // Find the last element equal to the pivot.
             loop {
                 right = right.sub(1);
-                if left >= right || is_less(&*right, pivot) {
+                if left >= right || cmp_pivot(&*right, pivot, invert, is_less) {
                     break;
                 }
             }
@@ -242,7 +258,12 @@ struct PartitionState<T> {
 }
 
 #[cfg(not(feature = "optimize_for_size"))]
-fn partition_lomuto_branchless_cyclic<T, F>(v: &mut [T], pivot: &T, is_less: &mut F) -> usize
+fn partition_lomuto_branchless_cyclic<T, F>(
+    v: &mut [T],
+    pivot: &T,
+    invert: bool,
+    is_less: &mut F,
+) -> usize
 where
     F: FnMut(&T, &T) -> bool,
 {
@@ -274,7 +295,7 @@ where
     // pointer one past the allocation is safe.
     unsafe {
         let mut loop_body = |state: &mut PartitionState<T>| {
-            let right_is_lt = is_less(&*state.right, pivot);
+            let right_is_lt = cmp_pivot(&*state.right, pivot, invert, is_less);
             let left = v_base.add(state.num_lt);
 
             ptr::copy(left, state.gap.pos, 1);
@@ -337,6 +358,7 @@ where
 fn partition_lomuto_branchless_simple<T, F: FnMut(&T, &T) -> bool>(
     v: &mut [T],
     pivot: &T,
+    invert: bool,
     is_less: &mut F,
 ) -> usize {
     let mut left = 0;
@@ -345,7 +367,7 @@ fn partition_lomuto_branchless_simple<T, F: FnMut(&T, &T) -> bool>(
         // SAFETY: `left` can at max be incremented by 1 each loop iteration, which implies that
         // left <= right and that both are in-bounds.
         unsafe {
-            let right_is_lt = is_less(v.get_unchecked(right), pivot);
+            let right_is_lt = cmp_pivot(v.get_unchecked(right), pivot, invert, is_less);
             v.swap_unchecked(left, right);
             left += right_is_lt as usize;
         }

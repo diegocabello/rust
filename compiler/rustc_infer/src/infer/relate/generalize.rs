@@ -660,6 +660,10 @@ impl<'tcx> TypeRelation<TyCtxt<'tcx>> for Generalizer<'_, 'tcx> {
         let tcx = self.cx();
         assert_eq!(c, c2); // we are misusing TypeRelation here; both LHS and RHS ought to be ==
 
+        if !c.has_type_flags(NEEDS_GENERALIZATION) {
+            return Ok(c);
+        }
+
         match c.kind() {
             ty::ConstKind::Infer(InferConst::Var(vid)) => {
                 // If root const vids are equal, then `root_vid` and

@@ -180,7 +180,8 @@ where
                 self.mapped_consts.insert(p, bound_const);
                 Const::new_placeholder(self.cx(), p)
             }
-            _ => ct.super_fold_with(self),
+            _ if ct.has_vars_bound_at_or_above(self.current_index) => ct.super_fold_with(self),
+            _ => ct,
         }
     }
 
@@ -335,8 +336,10 @@ where
                     }
                 }
             }
-        } else {
+        } else if ct.has_placeholders() || ct.has_infer() {
             ct.super_fold_with(self)
+        } else {
+            ct
         }
     }
 }

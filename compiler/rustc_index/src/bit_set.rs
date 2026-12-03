@@ -770,7 +770,9 @@ impl<T: Idx> ChunkedBitSet<T> {
                     // If both sides are the same, nothing will change. This
                     // case is very common and it's a pretty fast check, so
                     // it's a performance win to do it.
-                    if self_chunk_words[0..num_words] == other_chunk_words[0..num_words] {
+                    if Rc::ptr_eq(self_chunk_words, other_chunk_words)
+                        || self_chunk_words[0..num_words] == other_chunk_words[0..num_words]
+                    {
                         continue;
                     }
 
@@ -855,6 +857,15 @@ impl<T: Idx> ChunkedBitSet<T> {
                 ) => {
                     // See `ChunkedBitSet::union` for details on what is happening here.
                     let num_words = num_words(*chunk_domain_size as usize);
+
+                    if Rc::ptr_eq(self_chunk_words, other_chunk_words)
+                        || self_chunk_words[0..num_words] == other_chunk_words[0..num_words]
+                    {
+                        *self_chunk = Zeros { chunk_domain_size: *chunk_domain_size };
+                        changed = true;
+                        continue;
+                    }
+
                     let op = |a: Word, b: Word| a & !b;
                     if !would_modify_words(
                         &self_chunk_words[0..num_words],

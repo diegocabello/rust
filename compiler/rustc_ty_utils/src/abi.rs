@@ -4,13 +4,20 @@ use rustc_abi::Primitive::Pointer;
 use rustc_abi::{Align, BackendRepr, ExternAbi, PointerKind, Scalar, Size};
 use rustc_attr_ir::find_attr;
 use rustc_attr_ir::lang_items::LangItem;
+use rustc_data_structures::fx::FxHashSet;
 use rustc_hir as hir;
+use rustc_hir::def::DefKind;
 use rustc_middle::middle::deduced_param_attrs::DeducedParamAttrs;
+use rustc_middle::mir;
 use rustc_middle::query::Providers;
 use rustc_middle::ty::layout::{
     FnAbiError, HasTyCtxt, HasTypingEnv, LayoutCx, LayoutOf, TyAndLayout, fn_can_unwind,
 };
-use rustc_middle::ty::{self, Instance, InstanceKind, ShimKind, Ty, TyCtxt, Unnormalized};
+use rustc_middle::ty::{
+    self, EarlyBinder, Instance, InstanceKind, ShimKind, Ty, TyCtxt, TypeVisitableExt,
+    Unnormalized,
+};
+use rustc_session::config::OptLevel;
 use rustc_span::def_id::DefId;
 use rustc_span::{DUMMY_SP, bug};
 use rustc_target::callconv::{
@@ -306,12 +313,297 @@ fn fn_abi_of_instance_raw<'tcx>(
         // Apply attributes deduced from MIR body. This requires that an instance MIR is its optimized MIR.
         // For example, DropGlue(def_id, ty) MIR is compiler generated, while optimized MIR for def_id is
         // that of an empty placeholder function `drop_glue` from the standard library.
-        if let Some(Instance { def: InstanceKind::Item(fn_def_id), .. }) = params.instance {
+        let mut fn_abi = if let Some(Instance { def: InstanceKind::Item(fn_def_id), .. }) =
+            params.instance
+        {
             fn_abi_adjust_for_deduced_attrs(&params.layout_cx, fn_abi, params.sig.abi(), fn_def_id)
         } else {
             fn_abi
+        };
+
+        // Deduce `can_unwind = false` across CGUs/crates from optimized MIR for concrete
+        // items and `DropGlue` shims when optimizing, eliminating unneeded `invoke` landing
+        // pads and `__gcc_except_tab` entries.
+        if fn_abi.can_unwind
+            && tcx.sess.opts.optimize != OptLevel::No
+            && tcx.sess.opts.incremental.is_none()
+            && let Some(instance) = params.instance
+            && !instance_can_unwind_mir(tcx, params.layout_cx.typing_env, instance)
+        {
+            let mut updated = fn_abi.clone();
+            updated.can_unwind = false;
+            fn_abi = tcx.arena.alloc(updated);
         }
+
+        fn_abi
     })
+}
+
+/// Conservatively determines whether `instance` can unwind by inspecting `optimized_mir`
+/// (and recursively checking `DropGlue` fields/destructors). Returns `false` only when
+/// proven that no reachable path in `instance` can unwind out of it.
+fn instance_can_unwind_mir<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: ty::TypingEnv<'tcx>,
+    instance: Instance<'tcx>,
+) -> bool {
+    let mut visited_tys = FxHashSet::default();
+    let mut visited_insts = FxHashSet::default();
+    instance_can_unwind_mir_inner(tcx, typing_env, instance, &mut visited_tys, &mut visited_insts, 0)
+}
+
+fn instance_can_unwind_mir_inner<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: ty::TypingEnv<'tcx>,
+    instance: Instance<'tcx>,
+    visited_tys: &mut FxHashSet<Ty<'tcx>>,
+    visited_insts: &mut FxHashSet<Instance<'tcx>>,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    match instance.def {
+        InstanceKind::Shim(ShimKind::DropGlue(_, Some(ty))) => drop_ty_can_unwind(
+            tcx,
+            typing_env,
+            Unnormalized::new_wip(ty),
+            visited_tys,
+            visited_insts,
+            depth,
+        ),
+        InstanceKind::Shim(ShimKind::DropGlue(_, None)) | InstanceKind::LlvmIntrinsic(_) => false,
+        InstanceKind::Intrinsic(def_id) => {
+            let abi = tcx.fn_sig(def_id).skip_binder().abi();
+            fn_can_unwind(tcx, Some(def_id), abi)
+        }
+        InstanceKind::Item(def_id) => {
+            let def_kind = tcx.def_kind(def_id);
+            if matches!(def_kind, DefKind::Ctor(..)) {
+                return false;
+            }
+            if !matches!(def_kind, DefKind::Fn | DefKind::AssocFn | DefKind::Closure) {
+                return true;
+            }
+            let abi = match def_kind {
+                DefKind::Closure => ExternAbi::RustCall,
+                _ => tcx.fn_sig(def_id).skip_binder().abi(),
+            };
+            if !fn_can_unwind(tcx, Some(def_id), abi) {
+                return false;
+            }
+            if !tcx.is_mir_available(def_id)
+                || tcx.is_foreign_item(def_id)
+                || matches!(tcx.constness(def_id), hir::Constness::Const { always: true })
+                || tcx.codegen_fn_attrs(def_id).linkage.is_some()
+                || instance.args.has_param()
+            {
+                return true;
+            }
+            if !visited_insts.insert(instance) {
+                // Coinductive: a recursive cycle only unwinds if some non-cyclic path can.
+                return false;
+            }
+            let body = tcx.optimized_mir(def_id);
+            for bb_data in body.basic_blocks.iter() {
+                match &bb_data.terminator().kind {
+                    mir::TerminatorKind::Assert { unwind, .. } => {
+                        if !matches!(
+                            unwind,
+                            mir::UnwindAction::Unreachable | mir::UnwindAction::Terminate(_)
+                        ) {
+                            return true;
+                        }
+                    }
+                    mir::TerminatorKind::InlineAsm { unwind, .. } => {
+                        if !matches!(
+                            unwind,
+                            mir::UnwindAction::Unreachable | mir::UnwindAction::Terminate(_)
+                        ) {
+                            return true;
+                        }
+                    }
+                    mir::TerminatorKind::Drop { place, unwind, .. } => {
+                        if matches!(
+                            unwind,
+                            mir::UnwindAction::Unreachable | mir::UnwindAction::Terminate(_)
+                        ) {
+                            continue;
+                        }
+                        let raw_ty = place.ty(body, tcx).ty;
+                        let drop_ty =
+                            EarlyBinder::bind(tcx, raw_ty).instantiate(tcx, instance.args);
+                        if drop_ty_can_unwind(
+                            tcx,
+                            typing_env,
+                            drop_ty,
+                            visited_tys,
+                            visited_insts,
+                            depth + 1,
+                        ) {
+                            return true;
+                        }
+                    }
+                    mir::TerminatorKind::Call { func, unwind, .. } => {
+                        if matches!(
+                            unwind,
+                            mir::UnwindAction::Unreachable | mir::UnwindAction::Terminate(_)
+                        ) {
+                            continue;
+                        }
+                        let raw_ty = func.ty(body, tcx);
+                        let fn_ty = EarlyBinder::bind(tcx, raw_ty).instantiate(tcx, instance.args);
+                        let Ok(fn_ty) = tcx.try_normalize_erasing_regions(typing_env, fn_ty)
+                        else {
+                            return true;
+                        };
+                        match *fn_ty.kind() {
+                            ty::FnDef(callee_did, callee_args) => {
+                                let Some(callee_args) = callee_args.no_bound_vars() else {
+                                    return true;
+                                };
+                                if callee_args.has_param() {
+                                    return true;
+                                }
+                                let Ok(Some(callee_inst)) =
+                                    Instance::try_resolve(tcx, typing_env, callee_did, callee_args)
+                                else {
+                                    return true;
+                                };
+                                if instance_can_unwind_mir_inner(
+                                    tcx,
+                                    typing_env,
+                                    callee_inst,
+                                    visited_tys,
+                                    visited_insts,
+                                    depth + 1,
+                                ) {
+                                    return true;
+                                }
+                            }
+                            ty::FnPtr(_, hdr) => {
+                                if fn_can_unwind(tcx, None, hdr.abi()) {
+                                    return true;
+                                }
+                            }
+                            _ => return true,
+                        }
+                    }
+                    mir::TerminatorKind::TailCall { .. } | mir::TerminatorKind::Yield { .. } => {
+                        return true;
+                    }
+                    mir::TerminatorKind::Goto { .. }
+                    | mir::TerminatorKind::SwitchInt { .. }
+                    | mir::TerminatorKind::UnwindResume
+                    | mir::TerminatorKind::UnwindTerminate(_)
+                    | mir::TerminatorKind::Return
+                    | mir::TerminatorKind::Unreachable
+                    | mir::TerminatorKind::CoroutineDrop
+                    | mir::TerminatorKind::FalseEdge { .. }
+                    | mir::TerminatorKind::FalseUnwind { .. } => {}
+                }
+            }
+            false
+        }
+        _ => true,
+    }
+}
+
+fn drop_ty_can_unwind<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: ty::TypingEnv<'tcx>,
+    ty: Unnormalized<'tcx, Ty<'tcx>>,
+    visited_tys: &mut FxHashSet<Ty<'tcx>>,
+    visited_insts: &mut FxHashSet<Instance<'tcx>>,
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return true;
+    }
+    let Ok(ty) = tcx.try_normalize_erasing_regions(typing_env, ty) else {
+        return true;
+    };
+    if ty.has_param() {
+        return true;
+    }
+    if !ty.needs_drop(tcx, typing_env) {
+        return false;
+    }
+    if !visited_tys.insert(ty) {
+        return false;
+    }
+    match *ty.kind() {
+        ty::Array(elem, _) | ty::Slice(elem) => drop_ty_can_unwind(
+            tcx,
+            typing_env,
+            Unnormalized::new_wip(elem),
+            visited_tys,
+            visited_insts,
+            depth + 1,
+        ),
+        ty::Tuple(elems) => elems.iter().any(|elem| {
+            drop_ty_can_unwind(
+                tcx,
+                typing_env,
+                Unnormalized::new_wip(elem),
+                visited_tys,
+                visited_insts,
+                depth + 1,
+            )
+        }),
+        ty::Closure(_, args) => drop_ty_can_unwind(
+            tcx,
+            typing_env,
+            Unnormalized::new_wip(args.as_closure().tupled_upvars_ty()),
+            visited_tys,
+            visited_insts,
+            depth + 1,
+        ),
+        ty::Adt(adt_def, args) => {
+            if adt_def.is_manually_drop() {
+                return false;
+            }
+            if adt_def.is_box()
+                && drop_ty_can_unwind(
+                    tcx,
+                    typing_env,
+                    Unnormalized::new_wip(args.type_at(0)),
+                    visited_tys,
+                    visited_insts,
+                    depth + 1,
+                )
+            {
+                return true;
+            }
+            if let Some(dtor) = adt_def.destructor(tcx) {
+                let Ok(Some(dtor_inst)) = Instance::try_resolve(tcx, typing_env, dtor.did, args)
+                else {
+                    return true;
+                };
+                if instance_can_unwind_mir_inner(
+                    tcx,
+                    typing_env,
+                    dtor_inst,
+                    visited_tys,
+                    visited_insts,
+                    depth + 1,
+                ) {
+                    return true;
+                }
+            }
+            adt_def.all_fields().any(|field| {
+                drop_ty_can_unwind(
+                    tcx,
+                    typing_env,
+                    field.ty(tcx, args),
+                    visited_tys,
+                    visited_insts,
+                    depth + 1,
+                )
+            })
+        }
+        _ => true,
+    }
 }
 
 /// Returns argument attributes for a scalar argument.

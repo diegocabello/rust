@@ -164,7 +164,11 @@ impl Once {
         }
 
         let mut f = Some(f);
-        self.inner.call(false, &mut |_| f.take().unwrap()());
+        self.inner.call(false, &mut |_| {
+            if let Some(f) = f.take() {
+                f();
+            }
+        });
     }
 
     /// Performs the same function as [`call_once()`] except ignores poisoning.
@@ -224,7 +228,11 @@ impl Once {
         }
 
         let mut f = Some(f);
-        self.inner.call(true, &mut |p| f.take().unwrap()(p));
+        self.inner.call(true, &mut |p| {
+            if let Some(f) = f.take() {
+                f(p);
+            }
+        });
     }
 
     /// Returns `true` if some [`call_once()`] call has completed

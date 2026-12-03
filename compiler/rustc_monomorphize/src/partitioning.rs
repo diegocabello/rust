@@ -118,7 +118,7 @@ use rustc_middle::ty::print::{characteristic_def_id_of_type, with_no_trimmed_pat
 use rustc_middle::ty::{self, InstanceKind, ShimKind, TyCtxt};
 use rustc_middle::util::Providers;
 use rustc_session::CodegenUnits;
-use rustc_session::config::{DumpMonoStatsFormat, SwitchWithOptPath};
+use rustc_session::config::{DumpMonoStatsFormat, OptLevel, SwitchWithOptPath};
 use rustc_span::{Symbol, bug};
 use rustc_target::spec::SymbolVisibility;
 use tracing::debug;
@@ -270,7 +270,9 @@ where
         // from multiple root items within a CGU, which is fine, it just means
         // the `insert` will be a no-op.
         for inlined_item in reachable_inlined_items {
-            // This is a CGU-private copy.
+            // Start as a CGU-private copy; `internalize_symbols` promotes items
+            // duplicated across multiple CGUs to hidden `LinkOnceODR` so the linker
+            // can coalesce surviving out-of-line copies without losing single-CGU IPO.
             cgu.items_mut().entry(inlined_item).or_insert_with(|| MonoItemData {
                 inlined: true,
                 linkage: Linkage::Internal,
@@ -559,6 +561,27 @@ fn internalize_symbols<'tcx>(
                     Entry::Vacant(e) => {
                         e.insert(MonoItemPlacement::SingleCgu(cgu.name()));
                     }
+                }
+            }
+        }
+    }
+
+    // Promote optimized LocalCopy functions that ended up in multiple CGUs to hidden
+    // `LinkOnceODR` so LLVM can still inline and dead-strip them per CGU, while any
+    // surviving out-of-line copies are coalesced by the linker across CGUs and crates.
+    // Single-CGU LocalCopy items stay `Internal` to preserve LLVM's local-linkage IPO.
+    if !single_codegen_unit
+        && cx.tcx.sess.opts.optimize != OptLevel::No
+        && !cx.tcx.is_compiler_builtins(LOCAL_CRATE)
+    {
+        for cgu in codegen_units.iter_mut() {
+            for (item, data) in cgu.items_mut() {
+                if data.inlined
+                    && matches!(item, MonoItem::Fn(_))
+                    && mono_item_placements.get(item) == Some(&MonoItemPlacement::MultipleCgus)
+                {
+                    data.linkage = Linkage::LinkOnceODR;
+                    data.visibility = Visibility::Hidden;
                 }
             }
         }

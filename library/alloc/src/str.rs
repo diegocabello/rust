@@ -72,150 +72,78 @@ impl<S: Borrow<str>> Concat<str> for [S] {
 impl<S: Borrow<str>> Join<&str> for [S] {
     type Output = String;
 
+    #[inline]
     fn join(slice: &Self, sep: &str) -> String {
-        // SAFETY: slice can be borrowed as `[&str]` and sep is `&str`, both are valid UTF-8,
-        // so the returned `Vec<u8>` of `join_generic_copy` is also valid UTF-8.
-        unsafe { String::from_utf8_unchecked(join_generic_copy(slice, sep.as_bytes())) }
-    }
-}
-
-#[cfg(not(no_global_oom_handling))]
-macro_rules! specialize_for_lengths {
-    ($separator:expr, $target:expr, $iter:expr; $($num:expr),*) => {{
-        let mut target = $target;
-        let iter = $iter;
-        let sep_bytes = $separator;
-        match $separator.len() {
-            $(
-                // loops with hardcoded sizes run much faster
-                // specialize the cases with small separator lengths
-                $num => {
-                    for s in iter {
-                        copy_slice_and_advance!(target, sep_bytes);
-                        let content_bytes = s.borrow().as_ref();
-                        copy_slice_and_advance!(target, content_bytes);
-                    }
-                },
-            )*
-            _ => {
-                // arbitrary non-zero size fallback
-                for s in iter {
-                    copy_slice_and_advance!(target, sep_bytes);
-                    let content_bytes = s.borrow().as_ref();
-                    copy_slice_and_advance!(target, content_bytes);
-                }
+        unsafe fn get_str<S: Borrow<str>>(p: *const u8) -> &'static str {
+            // SAFETY: caller ensures `p` points to a valid `S` alive for the borrow duration,
+            // and the returned reference is only used within `join_str_slices`.
+            unsafe {
+                let s: &str = (&*p.cast::<S>()).borrow();
+                core::mem::transmute::<&str, &'static str>(s)
             }
         }
-        target
-    }}
+        // SAFETY: `slice` is valid for `slice.len()` elements of size `size_of::<S>()`.
+        unsafe { join_str_slices(slice.as_ptr().cast(), slice.len(), mem::size_of::<S>(), get_str::<S>, sep) }
+    }
 }
 
 #[cfg(not(no_global_oom_handling))]
-macro_rules! copy_slice_and_advance {
-    ($target:expr, $bytes:expr) => {
-        let len = $bytes.len();
-        let (head, tail) = { $target }.split_at_mut(len);
-        head.copy_from_slice($bytes);
-        $target = tail;
-    };
-}
-
-// Optimized join implementation that works for both Vec<T> (T: Copy) and String's inner vec
-// Currently (2018-05-13) there is a bug with type inference and specialization (see issue #36262)
-// For this reason SliceConcat<T> is not specialized for T: Copy and SliceConcat<str> is the
-// only user of this function. It is left in place for the time when that is fixed.
-//
-// the bounds for String-join are S: Borrow<str> and for Vec-join Borrow<[T]>
-// [T] and str both impl AsRef<[T]> for some T
-// => s.borrow().as_ref() and we always have slices
-//
-// # Safety notes
-//
-// `Borrow` is a safe trait, and implementations are not required
-// to be deterministic. An inconsistent `Borrow` implementation could return slices
-// of different lengths on consecutive calls (e.g. by using interior mutability).
-//
-// This implementation calls `borrow()` multiple times:
-// 1. To calculate `reserved_len`, all elements are borrowed once.
-// 2. All elements, except the first, are borrowed a second time when building the mapped iterator.
-//
-// Risks and Mitigations:
-// - If elements 2..N GROW on their second borrow, the target slice bounds set by `checked_sub`
-//   means that `split_at_mut` inside `copy_slice_and_advance!` will correctly panic.
-// - If elements SHRINK on their second borrow, the spare space is never written, and the final
-//   length set via `set_len` masks trailing uninitialized bytes.
-#[cfg(not(no_global_oom_handling))]
-fn join_generic_copy<B, T, S>(slice: &[S], sep: &[T]) -> Vec<T>
-where
-    T: Copy,
-    B: AsRef<[T]> + ?Sized,
-    S: Borrow<B>,
-{
-    let sep_len = sep.len();
-    let mut iter = slice.iter();
-
-    // the first slice is the only one without a separator preceding it
-    // we take care to only borrow this once during the length calculation
-    // to avoid inconsistent Borrow implementations from breaking our assumptions
-    let first = match iter.next() {
-        Some(first) => first.borrow().as_ref(),
-        None => return vec![],
-    };
-
-    // compute the exact total length of the joined Vec
-    // if the `len` calculation overflows, we'll panic
-    // we would have run out of memory anyway and the rest of the function requires
-    // the entire Vec pre-allocated for safety
-    let reserved_len = sep_len
-        .checked_mul(iter.len())
+#[inline(never)]
+unsafe fn join_str_slices(
+    ptr: *const u8,
+    len: usize,
+    stride: usize,
+    get_str: unsafe fn(*const u8) -> &'static str,
+    sep: &str,
+) -> String {
+    if len == 0 {
+        return String::new();
+    }
+    let sep_bytes = sep.as_bytes();
+    // SAFETY: `len > 0`, so element 0 is in bounds.
+    let first = unsafe { get_str(ptr) }.as_bytes();
+    let rest_len = len - 1;
+    let mut reserved_len = sep_bytes
+        .len()
+        .checked_mul(rest_len)
         .and_then(|n| n.checked_add(first.len()))
-        .and_then(|n| {
-            // iter starts from the second element as we've already taken the first
-            // it's cloned so we can reuse the same iterator below
-            iter.clone().map(|s| s.borrow().as_ref().len()).try_fold(n, usize::checked_add)
-        })
         .expect("attempt to join into collection with len > usize::MAX");
-
-    // prepare an uninitialized buffer
-    let mut result = Vec::with_capacity(reserved_len);
-    debug_assert!(result.capacity() >= reserved_len);
-
-    result.extend_from_slice(first);
-
-    let pos = result.len();
-    debug_assert!(reserved_len >= pos);
-
-    // SAFETY: The size of remaining spare is at least `reserved_len - pos`.
-    let target = unsafe { result.spare_capacity_mut().get_unchecked_mut(..reserved_len - pos) };
-
-    // Convert the separator and slices to slices of MaybeUninit
-    // to simplify implementation in specialize_for_lengths.
-    // SAFETY: `sep` is a slice of `T`, so `sep.as_ptr().cast()` is a valid pointer,
-    // and `sep.len()` is the number of elements in the slice, so `from_raw_parts` is safe.
-    let sep_uninit = unsafe { core::slice::from_raw_parts(sep.as_ptr().cast(), sep.len()) };
-    let iter_uninit = iter.map(|it| {
-        let it = it.borrow().as_ref();
-        // SAFETY: `it` is a slice of `T`, so `it.as_ptr().cast()` is a valid pointer,
-        // and `it.len()` is the number of elements in the slice, so `from_raw_parts` is safe.
-        unsafe { core::slice::from_raw_parts(it.as_ptr().cast(), it.len()) }
-    });
-
-    // copy separator and slices over without bounds checks.
-    // `specialize_for_lengths!` internally calls `s.borrow()`, but because it uses
-    // the bounds-checked `split_at_mut` any misbehaving implementation
-    // will not write out of bounds.
-    let remain = specialize_for_lengths!(sep_uninit, target, iter_uninit; 0, 1, 2, 3, 4);
-
-    // A weird borrow implementation may return different
-    // slices for the length calculation and the actual copy.
-    // Make sure we don't expose uninitialized bytes to the caller.
-    let result_len = reserved_len - remain.len();
-    // SAFETY: `result_len` is less than `reserved_len`, and all elements in `0..result_len` are initialized.
-    unsafe {
-        result.set_len(result_len);
+    for i in 1..len {
+        // SAFETY: `i < len`.
+        let s = unsafe { get_str(ptr.add(i * stride)) }.as_bytes();
+        reserved_len = reserved_len
+            .checked_add(s.len())
+            .expect("attempt to join into collection with len > usize::MAX");
     }
 
-    result
+    let mut result = Vec::with_capacity(reserved_len);
+    result.extend_from_slice(first);
+    let pos = result.len();
+    // SAFETY: `reserved_len >= pos` and capacity >= `reserved_len`.
+    let mut target = unsafe { result.spare_capacity_mut().get_unchecked_mut(..reserved_len - pos) };
+    // SAFETY: `sep_bytes` is initialized bytes.
+    let sep_uninit = unsafe { core::slice::from_raw_parts(sep_bytes.as_ptr().cast(), sep_bytes.len()) };
+
+    for i in 1..len {
+        if !sep_uninit.is_empty() {
+            let (head, tail) = target.split_at_mut(sep_uninit.len());
+            head.copy_from_slice(sep_uninit);
+            target = tail;
+        }
+        // SAFETY: `i < len`.
+        let s = unsafe { get_str(ptr.add(i * stride)) }.as_bytes();
+        let s_uninit = unsafe { core::slice::from_raw_parts(s.as_ptr().cast(), s.len()) };
+        let (head, tail) = target.split_at_mut(s_uninit.len());
+        head.copy_from_slice(s_uninit);
+        target = tail;
+    }
+
+    let result_len = reserved_len - target.len();
+    // SAFETY: `0..result_len` is initialized valid UTF-8.
+    unsafe {
+        result.set_len(result_len);
+        String::from_utf8_unchecked(result)
+    }
 }
 
 /// Helper for final sigma lowercase

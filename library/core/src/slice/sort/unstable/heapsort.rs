@@ -6,6 +6,7 @@ use crate::{cmp, intrinsics, ptr};
 ///
 /// Never inline this, it sits the main hot-loop in `recurse` and is meant as unlikely algorithmic
 /// fallback.
+#[cold]
 #[inline(never)]
 pub(crate) fn heapsort<T, F>(v: &mut [T], is_less: &mut F)
 where

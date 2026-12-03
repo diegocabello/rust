@@ -1,10 +1,11 @@
 //! Waking mechanism for threads blocked on channel operations.
 
 use super::context::Context;
-use super::select::{Operation, Selected};
+use super::select::{Operation, Selected, Token};
 use crate::ptr;
 use crate::sync::Mutex;
 use crate::sync::atomic::{Atomic, AtomicBool, Ordering};
+use crate::time::Instant;
 
 /// Represents a thread blocked on a specific channel operation.
 pub(crate) struct Entry {
@@ -189,6 +190,33 @@ impl SyncWaker {
         inner.disconnect();
         self.is_empty
             .store(inner.selectors.is_empty() && inner.observers.is_empty(), Ordering::SeqCst);
+    }
+
+    #[inline(never)]
+    pub(crate) fn wait_until(
+        &self,
+        token: &mut Token,
+        deadline: Option<Instant>,
+        is_ready: &dyn Fn() -> bool,
+    ) {
+        Context::with(|cx| {
+            let oper = Operation::hook(token);
+            self.register(oper, cx);
+
+            if is_ready() {
+                let _ = cx.try_select(Selected::Aborted);
+            }
+
+            // SAFETY: the context belongs to the current thread.
+            let sel = unsafe { cx.wait_until(deadline) };
+            match sel {
+                Selected::Waiting => unreachable!(),
+                Selected::Aborted | Selected::Disconnected => {
+                    self.unregister(oper).unwrap();
+                }
+                Selected::Operation(_) => {}
+            }
+        });
     }
 }
 
